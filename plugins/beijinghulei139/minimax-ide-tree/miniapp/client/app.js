@@ -183,6 +183,19 @@
     prefScripts: document.getElementById('pref-scripts'),
     prefRoot: document.getElementById('pref-root'),
     prefExport: document.getElementById('pref-export'),
+    /* 修改备注：2026-12-27，Mavis，新增「允许获取最新代码」权限开关与侧栏获取最新代码操作条/确认弹窗元素引用 */
+    prefVcsSync: document.getElementById('pref-vcs-sync'),
+    vcsSyncBar: document.getElementById('vcs-sync-bar'),
+    btnVcsSync: document.getElementById('btn-vcs-sync'),
+    vcsSyncStatus: document.getElementById('vcs-sync-status'),
+    vcsSyncModal: document.getElementById('vcs-sync-modal'),
+    vcsSyncBackdrop: document.getElementById('vcs-sync-backdrop'),
+    vcsSyncClose: document.getElementById('vcs-sync-close'),
+    vcsSyncDesc: document.getElementById('vcs-sync-desc'),
+    vcsSyncOutput: document.getElementById('vcs-sync-output'),
+    vcsSyncError: document.getElementById('vcs-sync-error'),
+    vcsSyncConfirm: document.getElementById('vcs-sync-confirm'),
+    vcsSyncCancel: document.getElementById('vcs-sync-cancel'),
     settingsError: document.getElementById('settings-error'),
     folderModal: document.getElementById('folder-modal'),
     folderBackdrop: document.getElementById('folder-backdrop'),
@@ -217,7 +230,13 @@
   const state = {
     root: null,
     rootNote: null,
-    preferences: { allowFileWrites: false, allowScriptExecution: false, allowCustomRoot: false, allowExportSave: false },
+    preferences: {
+      allowFileWrites: false,
+      allowScriptExecution: false,
+      allowCustomRoot: false,
+      allowExportSave: false,
+      allowVcsSync: false,
+    },
     /* 修改备注：2026-12-19，Mavis，项目一键运行状态：服务端识别结果、加载/启动中标记与状态提示定时器 */
     /* 修改备注：2026-12-20，Mavis，新增 reason 保存未就绪原因（no_root / unrecognized / lookup_failed），用于禁用态悬浮提示 */
     runProject: { info: null, runnable: false, loading: false, busy: false, reason: null, seq: 0, statusTimer: null },
@@ -229,6 +248,8 @@
     sidebarTab: 'files',
     /* 修改备注：2026-12-27，Mavis，当前项目识别到的版本控制类型（git / svn），用于侧栏与文案适配 */
     vcs: 'git',
+    /* 修改备注：2026-12-27，Mavis，获取最新代码的执行中标记与状态提示定时器 */
+    vcsSync: { busy: false, statusTimer: null },
     tree: new Map(),
     dirLoading: new Set(),
     dirErrors: new Map(),
@@ -687,6 +708,9 @@
       /* 修改备注：2026-12-24，Mavis，新增导出保存开关与下载目录不可用的错误文案 */
       case 'export_save_disabled':
         return '已禁用导出文档保存：请在顶部「权限设置」中开启「允许保存导出文档」。';
+      /* 修改备注：2026-12-27，Mavis，新增获取最新代码开关禁用时的提示 */
+      case 'vcs_sync_disabled':
+        return '已禁用获取最新代码：请在顶部「权限设置」中开启「允许获取最新代码」。';
       case 'downloads_unavailable':
         return '下载目录（~/Downloads）不可用，无法保存导出的文档。';
       case 'forbidden_origin':
@@ -1119,9 +1143,16 @@
         allowScriptExecution: prefs && prefs.allowScriptExecution === true,
         allowCustomRoot: prefs && prefs.allowCustomRoot === true,
         allowExportSave: prefs && prefs.allowExportSave === true,
+        allowVcsSync: prefs && prefs.allowVcsSync === true,
       };
     } catch {
-      state.preferences = { allowFileWrites: false, allowScriptExecution: false, allowCustomRoot: false, allowExportSave: false };
+      state.preferences = {
+        allowFileWrites: false,
+        allowScriptExecution: false,
+        allowCustomRoot: false,
+        allowExportSave: false,
+        allowVcsSync: false,
+      };
     }
     syncPreferencesUi();
   }
@@ -1134,6 +1165,7 @@
     if (els.prefScripts) els.prefScripts.checked = state.preferences.allowScriptExecution;
     if (els.prefRoot) els.prefRoot.checked = state.preferences.allowCustomRoot;
     if (els.prefExport) els.prefExport.checked = state.preferences.allowExportSave;
+    if (els.prefVcsSync) els.prefVcsSync.checked = state.preferences.allowVcsSync;
   }
 
   /**
@@ -1160,7 +1192,7 @@
 
   /**
    * 更新单个权限开关并持久化到本地服务；失败时回滚复选框并提示。
-   * @param {'allowFileWrites' | 'allowScriptExecution' | 'allowCustomRoot' | 'allowExportSave'} key 开关字段
+   * @param {'allowFileWrites' | 'allowScriptExecution' | 'allowCustomRoot' | 'allowExportSave' | 'allowVcsSync'} key 开关字段
    * @param {boolean} value 新值
    * @param {HTMLInputElement | null} input 触发变更的复选框
    */
@@ -1181,6 +1213,7 @@
         allowScriptExecution: prefs && prefs.allowScriptExecution === true,
         allowCustomRoot: prefs && prefs.allowCustomRoot === true,
         allowExportSave: prefs && prefs.allowExportSave === true,
+        allowVcsSync: prefs && prefs.allowVcsSync === true,
       };
     } catch (error) {
       state.preferences = { ...state.preferences, [key]: previous };
@@ -1733,6 +1766,10 @@
     state.callFlow = { ...CALL_FLOW_EMPTY(), open: state.callFlow.open };
     state.sidebarTab = 'files';
     state.vcs = 'git';
+    /* 修改备注：2026-12-27，Mavis，切换根目录时关闭获取最新代码弹窗并清空其执行中标记与提示 */
+    closeVcsSyncModal(true);
+    state.vcsSync.busy = false;
+    setVcsSyncStatus(null);
     state.viewMode = 'file';
     state.htmlPreviewPath = null;
     /* 修改备注：2026-12-24，Mavis，切换项目根目录时退出 Markdown 渲染预览 */
@@ -2051,6 +2088,13 @@
     if (els.tabGit) els.tabGit.title = svnMode ? 'SVN 改动（只读）' : 'Git 改动（只读）';
     if (els.tabHistoryLabel) els.tabHistoryLabel.textContent = svnMode ? 'SVN 提交历史' : '提交历史';
     if (els.tabHistory) els.tabHistory.title = svnMode ? 'SVN 提交历史（只读）' : '提交历史（只读）';
+    /* 修改备注：2026-12-27，Mavis，仅在 Git/SVN 改动标签且版本控制可用时显示「获取最新代码」操作条 */
+    const showSync = gitActive && !!state.root && state.git.available === true;
+    if (els.vcsSyncBar) els.vcsSyncBar.hidden = !showSync;
+    if (els.btnVcsSync) {
+      els.btnVcsSync.disabled = state.vcsSync.busy;
+      els.btnVcsSync.title = svnMode ? '执行 svn update 获取最新代码（冲突以服务器版本为准）' : '执行 git pull --ff-only 获取最新代码';
+    }
     if (els.sidebarSearch) els.sidebarSearch.hidden = gitActive || historyActive;
     if (els.gitBadge) {
       const git = state.git;
@@ -2228,6 +2272,212 @@
     for (const entry of git.files) fragment.appendChild(buildGitRow(entry));
     els.tree.replaceChildren(fragment);
     els.treeCount.textContent = git.truncated ? `${git.files.length}+ 项` : `${git.files.length} 项`;
+  }
+
+  // ---------- 获取最新代码 ----------
+
+  /** 将获取最新代码的错误原因码翻译为提示文本。 */
+  const VCS_SYNC_REASON_TEXT = {
+    vcs_sync_disabled: '请先在「权限设置」中开启「允许获取最新代码」。',
+    git_unavailable: '未找到 git 命令，无法获取最新代码。',
+    svn_unavailable: '未找到 svn 命令，无法获取最新代码。',
+    vcs_unavailable: '未找到 git 或 svn 命令，无法获取最新代码。',
+    not_a_repo: '当前目录不是 Git 仓库或 SVN 工作副本，无法获取最新代码。',
+    timeout: '获取最新代码超时，请检查网络后重试。',
+    too_large: '获取最新代码的输出过大，已中止。',
+    sync_no_upstream: '当前分支没有上游远端分支，无法执行 git pull --ff-only。',
+    sync_not_ff: '本地分支与远端已分叉，无法快进（--ff-only）；请先在外部用 git pull --rebase 或手动合并处理。',
+    sync_dirty: '本地未提交的改动与远端更新冲突，已中止且未修改工作区；请先提交或暂存本地改动。',
+    sync_auth: '版本库认证失败或无权限，请先在本机终端完成登录或凭据配置。',
+    sync_network: '无法连接远端版本库，请检查网络或远端地址。',
+    sync_locked: 'SVN 工作副本被锁定，请先执行 svn cleanup。',
+    sync_failed: '获取最新代码失败，请查看下方输出。',
+  };
+
+  /**
+   * 在侧栏操作条上显示一条自动消失的状态提示；传入空值时隐藏。
+   * @param {string | null} message 提示文本
+   */
+  function setVcsSyncStatus(message) {
+    if (!els.vcsSyncStatus) return;
+    if (state.vcsSync.statusTimer) {
+      clearTimeout(state.vcsSync.statusTimer);
+      state.vcsSync.statusTimer = null;
+    }
+    if (!message) {
+      els.vcsSyncStatus.hidden = true;
+      els.vcsSyncStatus.textContent = '';
+      return;
+    }
+    els.vcsSyncStatus.hidden = false;
+    els.vcsSyncStatus.textContent = message;
+    state.vcsSync.statusTimer = setTimeout(() => {
+      state.vcsSync.statusTimer = null;
+      if (!els.vcsSyncStatus) return;
+      els.vcsSyncStatus.hidden = true;
+      els.vcsSyncStatus.textContent = '';
+    }, 10000);
+  }
+
+  /**
+   * 设置获取最新代码弹窗中的错误提示；传入空值时隐藏。
+   * @param {string | null} message 错误文本
+   */
+  function setVcsSyncError(message) {
+    if (!els.vcsSyncError) return;
+    if (!message) {
+      els.vcsSyncError.hidden = true;
+      els.vcsSyncError.textContent = '';
+      return;
+    }
+    els.vcsSyncError.hidden = false;
+    els.vcsSyncError.textContent = message;
+  }
+
+  /**
+   * 生成确认弹窗中的命令与影响说明。
+   * @returns {string} 说明文本
+   */
+  function buildVcsSyncDescription() {
+    const rootName = state.root ? state.root.split(/[\\/]/).filter(Boolean).pop() || state.root : '当前项目';
+    if (currentVcs() === 'svn') {
+      return `将对「${rootName}」执行 svn update --accept theirs-full 获取最新代码；遇到冲突时自动以服务器版本为准，完成后刷新目录树与 SVN 改动。`;
+    }
+    return `将对「${rootName}」执行 git pull --ff-only 获取最新代码；仅在可快进时更新，本地有分叉或未提交冲突时会中止且不修改文件。`;
+  }
+
+  /**
+   * 打开「获取最新代码」确认弹窗；未开启对应权限时跳转到权限设置并提示。
+   */
+  function openVcsSyncModal() {
+    if (!state.root || state.git.available !== true) return;
+    if (!state.preferences.allowVcsSync) {
+      openSettingsModal();
+      if (els.settingsError) {
+        els.settingsError.hidden = false;
+        els.settingsError.textContent = '请先开启「允许获取最新代码」，再点击侧栏的「获取最新代码」。';
+      }
+      return;
+    }
+    if (!els.vcsSyncModal) return;
+    if (els.vcsSyncDesc) els.vcsSyncDesc.textContent = buildVcsSyncDescription();
+    if (els.vcsSyncOutput) {
+      els.vcsSyncOutput.hidden = true;
+      els.vcsSyncOutput.textContent = '';
+    }
+    setVcsSyncError(null);
+    if (els.vcsSyncConfirm) {
+      els.vcsSyncConfirm.disabled = false;
+      els.vcsSyncConfirm.textContent = '确认获取';
+    }
+    if (els.vcsSyncCancel) {
+      els.vcsSyncCancel.disabled = false;
+      els.vcsSyncCancel.textContent = '取消';
+    }
+    els.vcsSyncModal.hidden = false;
+    if (els.vcsSyncConfirm) els.vcsSyncConfirm.focus();
+  }
+
+  /**
+   * 关闭「获取最新代码」确认弹窗；执行中需传入 force 才能关闭。
+   * @param {boolean} [force] 是否忽略执行中状态强制关闭
+   */
+  function closeVcsSyncModal(force) {
+    if (!els.vcsSyncModal) return;
+    if (state.vcsSync.busy && !force) return;
+    els.vcsSyncModal.hidden = true;
+    setVcsSyncError(null);
+    if (els.vcsSyncOutput) {
+      els.vcsSyncOutput.hidden = true;
+      els.vcsSyncOutput.textContent = '';
+    }
+  }
+
+  /**
+   * 把同步成功结果转成一句可读提示。
+   * @param {object} data 服务端返回的同步结果
+   * @returns {string} 提示文本
+   */
+  function describeSyncSuccess(data) {
+    if (data.vcs === 'svn') {
+      if (data.upToDate) return data.revision ? `已是最新：r${data.revision}` : '已是最新版本';
+      const count = Array.isArray(data.changed) ? data.changed.length : 0;
+      if (data.revision && count > 0) return `已更新到 r${data.revision}，共 ${count} 项变更`;
+      if (data.revision) return `已更新到 r${data.revision}`;
+      return '已获取最新代码';
+    }
+    if (data.upToDate) return '已是最新，无需更新';
+    return data.fastForward ? '已快进到远端最新代码' : '已获取最新代码';
+  }
+
+  /**
+   * 获取最新代码成功后刷新状态、目录树、当前视图与提交历史。
+   */
+  async function reloadAfterVcsSync() {
+    await loadGitStatus();
+    await refreshTree({ keepView: true });
+    void loadHistory();
+  }
+
+  /**
+   * 调用后端接口执行获取最新代码，并在弹窗内展示成功/失败结果。
+   */
+  async function runVcsSync() {
+    if (state.vcsSync.busy) return;
+    state.vcsSync.busy = true;
+    renderSidebarTabs();
+    setVcsSyncError(null);
+    if (els.vcsSyncConfirm) {
+      els.vcsSyncConfirm.disabled = true;
+      els.vcsSyncConfirm.textContent = '正在获取…';
+    }
+    if (els.vcsSyncCancel) els.vcsSyncCancel.disabled = true;
+    if (els.vcsSyncOutput) {
+      els.vcsSyncOutput.hidden = true;
+      els.vcsSyncOutput.textContent = '';
+    }
+    let data = null;
+    let failureCode = null;
+    let failureMessage = null;
+    try {
+      data = await api('/api/git/sync', { method: 'POST' });
+    } catch (error) {
+      failureCode = error && error.code ? error.code : 'sync_failed';
+      failureMessage = VCS_SYNC_REASON_TEXT[failureCode] || describeError(error);
+    }
+    state.vcsSync.busy = false;
+    renderSidebarTabs();
+    if (failureCode === 'vcs_sync_disabled') {
+      closeVcsSyncModal(true);
+      void loadPreferences();
+      openSettingsModal();
+      if (els.settingsError) {
+        els.settingsError.hidden = false;
+        els.settingsError.textContent = VCS_SYNC_REASON_TEXT.vcs_sync_disabled;
+      }
+      return;
+    }
+    if (els.vcsSyncConfirm) els.vcsSyncConfirm.disabled = false;
+    if (els.vcsSyncCancel) {
+      els.vcsSyncCancel.disabled = false;
+      els.vcsSyncCancel.textContent = '关闭';
+    }
+    if (data && data.ok) {
+      closeVcsSyncModal(true);
+      setVcsSyncStatus(describeSyncSuccess(data));
+      await reloadAfterVcsSync();
+      return;
+    }
+    if (els.vcsSyncConfirm) els.vcsSyncConfirm.textContent = '重试获取';
+    const reason = data && !data.ok ? data.reason || 'sync_failed' : failureCode || 'sync_failed';
+    const message = (data && !data.ok && VCS_SYNC_REASON_TEXT[reason]) || failureMessage || VCS_SYNC_REASON_TEXT.sync_failed;
+    setVcsSyncError(message);
+    const output = data && typeof data.output === 'string' ? data.output : '';
+    if (output && els.vcsSyncOutput) {
+      els.vcsSyncOutput.hidden = false;
+      els.vcsSyncOutput.textContent = output;
+    }
+    if (els.vcsSyncConfirm) els.vcsSyncConfirm.focus();
   }
 
   // ---------- 提交历史与提交详情 ----------
@@ -7938,6 +8188,24 @@
     if (els.btnSettings) {
       els.btnSettings.addEventListener('click', () => openSettingsModal());
     }
+    /* 修改备注：2026-12-27，Mavis，绑定侧栏「获取最新代码」按钮与确认弹窗事件 */
+    if (els.btnVcsSync) {
+      els.btnVcsSync.addEventListener('click', () => openVcsSyncModal());
+    }
+    if (els.vcsSyncClose) {
+      els.vcsSyncClose.addEventListener('click', () => closeVcsSyncModal());
+    }
+    if (els.vcsSyncBackdrop) {
+      els.vcsSyncBackdrop.addEventListener('click', () => closeVcsSyncModal());
+    }
+    if (els.vcsSyncCancel) {
+      els.vcsSyncCancel.addEventListener('click', () => closeVcsSyncModal());
+    }
+    if (els.vcsSyncConfirm) {
+      els.vcsSyncConfirm.addEventListener('click', () => {
+        void runVcsSync();
+      });
+    }
     if (els.btnOpenFolder) {
       els.btnOpenFolder.addEventListener('click', () => {
         void openFolderPicker();
@@ -8016,8 +8284,20 @@
         void updatePreference('allowExportSave', els.prefExport.checked, els.prefExport);
       });
     }
+    /* 修改备注：2026-12-27，Mavis，绑定「允许获取最新代码」开关 */
+    if (els.prefVcsSync) {
+      els.prefVcsSync.addEventListener('change', () => {
+        void updatePreference('allowVcsSync', els.prefVcsSync.checked, els.prefVcsSync);
+      });
+    }
     document.addEventListener('keydown', (event) => {
       if (event.key !== 'Escape') return;
+      /* 修改备注：2026-12-27，Mavis，Esc 优先关闭获取最新代码确认弹窗 */
+      if (els.vcsSyncModal && !els.vcsSyncModal.hidden) {
+        event.preventDefault();
+        closeVcsSyncModal();
+        return;
+      }
       /* 修改备注：2026-12-27，Mavis，Esc 优先关闭文件提交历史/Blame 弹窗 */
       if (els.gitHistoryModal && !els.gitHistoryModal.hidden) {
         event.preventDefault();

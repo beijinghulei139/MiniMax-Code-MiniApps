@@ -28,11 +28,11 @@ English documentation: [README.md](README.md)。
 
 **一分钟了解它能做什么**
 
-- **看代码**：项目目录树、文件内容与语法高亮、全局搜索、符号大纲、import 跳转、图片预览、Markdown 渲染预览、沙箱 HTML 预览、自动识别并只读查看 Git 或 SVN 改动与 diff、提交历史、提交详情与行级 Blame。
+- **看代码**：项目目录树、文件内容与语法高亮、全局搜索、符号大纲、import 跳转、图片预览、Markdown 渲染预览、沙箱 HTML 预览、自动识别并只读查看 Git 或 SVN 改动与 diff、提交历史、提交详情与行级 Blame，以及按权限获取最新代码（Git `pull --ff-only` / SVN `update`）。
 - **让 AI 干活**：对当前文件、选中代码或 Git diff 执行解释 / 审查 / 生成测试；一键为程序文件添加中文注释；把 AI 建议交给宿主 Agent 修改文件并展示修改对比。
 - **让 Agent 直接调用**：内置托管 MCP 工具 `idetree.*`，宿主 Agent 可列目录、搜索、按行读文件、查看符号/引用、Git 或 SVN 状态/diff、提交历史与行级 Blame，全部只读且限定在当前项目根目录内。
 - **动手改与跑**：按需开启权限后编辑保存文件、运行 Shell/BAT 脚本、点击项目名称右侧的 ▶️ 自动识别项目类型并在系统终端启动；Markdown 可一键导出 PDF / Word。
-- **默认安全**：默认只读，不联网、不上传代码；文件写入、脚本执行与打开任意目录默认关闭，可在「权限设置」中逐项开启。
+- **默认安全**：默认只读，不主动联网、不上传代码；文件写入、脚本执行、获取最新代码与打开任意目录默认关闭，可在「权限设置」中逐项开启。
 
 ## 快速开始
 
@@ -54,6 +54,7 @@ English documentation: [README.md](README.md)。
 - 打开目录后自动识别 Git 或 SVN 工作副本（优先 Git，其次 SVN）；SVN 项目侧栏显示「SVN 改动」「SVN 提交历史」，按钮显示「SVN提交历史」。
 - 点击左侧「Git 改动」（SVN 项目为「SVN 改动」）标签，查看已修改、已暂存与未跟踪文件；点击文件查看带旧/新行号与 `+N −M` 统计的 unified diff。
 - 可在工作区与暂存区 diff 间切换；未跟踪文件会显示合成 diff。
+- 在「Git 改动 / SVN 改动」顶部点击「获取最新代码」并确认后，自动识别版本控制执行更新：Git 运行 `git pull --ff-only`（仅在可快进时更新，本地分叉或未提交冲突会中止且不修改工作区），SVN 运行 `svn update --accept theirs-full`（冲突自动以服务器版本为准，不留下冲突标记）。完成后自动刷新改动列表、目录树、当前视图与提交历史，并在按钮旁提示更新结果；失败时弹窗显示原因与命令输出。需先在「权限设置」开启「允许获取最新代码」，且未开启时点击按钮会直接引导到该设置。
 - 在文件或 diff 工具条点击「解释」「审查」「生成测试」可直接把当前内容交给宿主 Agent；也可点击「在文件中打开」跳到源码。
 - 点击左侧「提交历史」标签，查看当前项目的提交列表（提交说明、短 hash、作者、时间），列表底部「加载更多」按页继续加载；点击某条提交在主视图查看提交详情：提交信息、改动文件列表（状态与增删行数）与完整 unified diff，可点击改动文件打开当前文件。
 - 打开文本文件后，文件工具条「git提交历史」（SVN 项目为「SVN提交历史」）查看该文件的提交历史（普通 Git 仓库使用 `--follow`，部分克隆仓库自动退回普通查询以避免按需拉取 blob 超时；SVN 通过 `svn log` 读取；点击某条提交进入提交详情），「逐行追溯」查看行级作者 / 提交 / 时间（Git 为 `git blame`，SVN 为 `svn blame`），点击某行跳转到文件对应行。
@@ -110,7 +111,7 @@ English documentation: [README.md](README.md)。
 - 插件声明了托管 MCP server `idetree`（端点 `/mcp/idetree`），宿主 Agent 无需打开页面即可调用 14 个只读工具：`idetree.tree`、`idetree.search`、`idetree.read_lines`、`idetree.outline`、`idetree.imports`、`idetree.call_graph`、`idetree.git_status`、`idetree.git_diff`、`idetree.git_log`、`idetree.git_blame`、`idetree.svn_status`、`idetree.svn_diff`、`idetree.svn_log`、`idetree.svn_blame`。
 - 工具复用工作台同一套路径校验与只读逻辑：只读取当前项目根目录内的内容，禁止 `..` 与符号链接越界，不提供写文件、执行脚本或切换目录的工具。
 - `idetree.read_lines` 的行号为 1-based 闭区间，单次最多 400 行，超出时返回 `hasMore` / `truncated`；`idetree.search` 返回文件名命中与带行号的文本命中。
-- 工具清单与错误码见内置 Skill `skills/ide-tree-guide/SKILL.md`；这些工具不增加新的数据访问范围，也不影响四个本地操作开关。
+- 工具清单与错误码见内置 Skill `skills/ide-tree-guide/SKILL.md`；这些工具不增加新的数据访问范围，也不影响五个本地操作开关；「获取最新代码」只提供页面按钮，不通过 MCP 暴露。
 
 ### 10. 调整整体界面缩放（MacBook）
 
@@ -159,6 +160,7 @@ English documentation: [README.md](README.md)。
 | 项目名称右侧 | ▶️ | 自动识别项目类型并在系统终端启动 | 识别到启动清单且开启「允许运行本地脚本」 |
 | 顶部右侧 | 刷新 / 显示隐藏文件 / 权限设置 | 重新读取当前目录与文件 / 切换隐藏文件 / 打开权限开关 | 无 |
 | 左侧标签 | 文件 / Git 改动（SVN 改动）/ 提交历史（SVN 提交历史） | 切换文件树、版本控制改动列表与提交历史列表 | 无 |
+| 左侧「Git 改动 / SVN 改动」顶部 | 获取最新代码 | 执行 `git pull --ff-only` 或 `svn update --accept theirs-full` 并刷新界面（点击后需确认） | 开启「允许获取最新代码」 |
 | 左侧搜索框 | 搜索文件名或内容 | 全局搜索并跳转到命中行 | 无 |
 | 文件工具条 | 编辑 | 进入编辑器修改并保存文件 | 开启「允许写入项目文件」 |
 | 文件工具条 | 一键加注释 | 由宿主 Agent 为当前文件添加中文注释并展示对比 | 授权 `agent: run` |
@@ -207,6 +209,7 @@ HTML 预览运行在不透明源沙箱中，并通过 CSP 禁止页面脚本发�
 
 ## 最近更新
 
+- **1.12.0**：新增「获取最新代码」按钮：在侧栏「Git 改动 / SVN 改动」顶部显示，点击后经确认弹窗执行更新——Git 运行 `git pull --ff-only`（本地分叉或未提交冲突时安全中止），SVN 运行 `svn update --non-interactive --accept theirs-full`（冲突自动采用服务器版本）；完成后自动刷新改动列表、目录树、当前视图与提交历史，失败时显示原因与命令输出。新增默认关闭的独立权限开关「允许获取最新代码」（`allowVcsSync`，页面 `POST /api/git/sync`，未开启返回 403 `vcs_sync_disabled`）；该能力仅提供页面按钮，MCP 工具保持 14 个只读工具不变。
 - **1.11.0**：新增只读 SVN 支持：打开目录时自动识别 Git 或 SVN 工作副本（优先 Git），SVN 项目复用侧栏「SVN 改动」「SVN 提交历史」、提交详情、文件「SVN提交历史」与「逐行追溯」弹窗（全部只读：`svn status`、`svn diff`、`svn log`、`svn blame`，均带 `--non-interactive`；项目根为工作副本子目录时历史限定在该子目录内）；新增只读 MCP 工具 `idetree.svn_status`、`idetree.svn_diff`、`idetree.svn_log`、`idetree.svn_blame`（工具总数 10 → 14）；SVN 没有暂存区与提交 hash，提交标识显示为 `r版本号`，Blame 未提交行显示「未提交」。
 - **1.10.1**：文件工具条的「历史」按钮更名为「git提交历史」，「Blame」按钮更名为「逐行追溯」，弹窗标题与提示同步改为中文（保留悬浮提示中的 Blame 术语，功能不变）。
 - **1.10.0**：新增只读提交历史与 Blame：侧栏新增「提交历史」标签（项目提交列表 + 加载更多分页），点击提交在主视图查看提交详情（提交信息、改动文件列表与完整 diff）；文本文件工具条新增「历史」「Blame」按钮，分别查看文件提交历史与行级作者/提交/时间（点击行跳转对应行）；新增只读 MCP 工具 `idetree.git_log`、`idetree.git_blame`（工具总数 8 → 10）；新增接口 `GET /api/git/log`、`GET /api/git/commit`、`GET /api/git/blame`。
@@ -244,6 +247,7 @@ HTML 预览运行在不透明源沙箱中，并通过 CSP 禁止页面脚本发�
 - **Markdown 导出**：打开 `.md` 文件时文件工具条显示「导出PDF格式」「导出Word格式」按钮。页面完全使用浏览器 API、不依赖第三方库，将 Markdown 渲染为分页 A4 PDF（canvas 排版，页面以 JPEG 图像嵌入）或 OOXML `.docx`，再通过本地 `POST /api/export-save` 路由在用户下载目录（`~/Downloads`）新建文件（需先在「权限设置」中开启「允许保存导出文档」，默认关闭；下载目录不可用时返回错误，不回退主目录）；同名文件不会被覆盖，而是自动追加序号。超过 256 KB / 4,000 行读取上限的文件仅导出已加载部分并给出提示。PDF 文字为页面图像，不可选中或搜索。
 - **Git 改动视图**：侧栏「Git 改动」标签列出已修改、已暂存、未跟踪文件及状态徽标；点击文件查看 unified diff（带新增/删除行号与 `+N −M` 统计），支持工作区/暂存区切换与未跟踪文件合成 diff；可把 diff 交给 AI「解释改动」「审查改动」「生成测试」，或「在文件中打开」。非 Git 仓库或缺少 `git` 时自动降级并提示。
 - **SVN 支持（只读）**：打开目录后自动识别工作副本类型：位于 Git 仓库时使用 Git 视图，否则检测 SVN 工作副本（`svn info --xml`），SVN 项目复用现有侧栏标签与文件弹窗（侧栏显示「SVN 改动」「SVN 提交历史」，按钮显示「SVN提交历史」）。状态来自 `svn status --xml`（已修改/新增/删除/缺少/替换/冲突/未纳入版本控制，属性修改也标记为修改；无暂存区概念）；差异来自 `svn diff`，未纳入版本控制的文件使用合成 diff，二进制文件识别 SVN 提示；提交历史来自 `svn log --xml`（`limit`/`skip` 分页，提交标识为 `r版本号`，文件历史用本地路径目标）；提交详情来自 `svn log --xml -v -r REV` + `svn diff -c REV`，文件列表仅保留项目根目录范围内的文件；行级 Blame 来自 `svn blame --xml`，行文本取自本地工作副本，本地未提交修改显示为「未提交」。所有 `svn` 调用使用 `execFile`、不经 shell、加 `--non-interactive`、10 秒超时与输出上限；项目根为工作副本子目录时，历史与提交详情限定在该子目录。SVN 命令名或工作副本不可用时降级提示；SVN 不提供暂存区，因此不显示工作区/暂存区切换。
+- **获取最新代码（需手动开启，默认关闭）**：在侧栏「Git 改动 / SVN 改动」顶部提供「获取最新代码」按钮（权限未开启时点击会跳到「权限设置」并提示）。点击后弹出确认框说明将执行的命令与影响，确认后经本地 `POST /api/git/sync` 自动识别版本控制：Git 执行 `git pull --ff-only`（禁止终端凭据提示，超时 120 秒），仅在可快进时更新；SVN 执行 `svn --non-interactive update --accept theirs-full`（超时 120 秒），冲突自动采用服务器版本。成功后在按钮旁提示「已快进到远端最新代码」「已是最新」或「已更新到 rN，共 M 项变更」，并刷新改动列表、目录树、当前视图与提交历史；失败时保留确认框并展示原因（如 `sync_no_upstream` 无上游分支、`sync_not_ff` 本地分叉、`sync_dirty` 未提交改动冲突、`sync_auth` 认证失败、`sync_network` 网络失败、`sync_locked` 工作副本锁定、`timeout` 超时）及命令输出（截断至 4000 字符，去除 ANSI 控制符）。该操作仅在开启「允许获取最新代码」并确认后才会修改工作区；不提供 MCP 工具。
 - **提交历史与 Blame（只读）**：侧栏「提交历史」标签通过 `GET /api/git/log` 列出项目提交（默认 50 条、最多 200 条，`skip` 分页），点击提交经 `GET /api/git/commit` 在主视图展示提交信息、改动文件列表与完整 unified diff（diff 截断至 2000 行、文件列表最多 500 项）；文本文件工具条「git提交历史」按文件查询提交历史（普通仓库带 `--follow`，部分克隆仓库退回普通查询），「逐行追溯」经 `GET /api/git/blame` 查看行级作者 / 提交 / 时间（单次最多 400 行，点击行跳转对应行）。项目根为仓库子目录时，仓库级历史限定在该子目录内；commit hash 仅接受 7–40 位十六进制。非 Git 仓库或缺少 `git` 时自动降级并提示。
 - **AI 助手与持久化**：对当前文件、选中代码行、本地修改对比或 Git diff 执行解释/审查/生成测试或自由提问；选中代码行可作为行号范围与代码片段引用发送给宿主会话的 Agent，支持流式回复、停止、新对话、打开会话，并渲染工具调用授权卡片与问卷卡片。AI 会话（会话 ID 与消息记录）保存在插件自有数据目录，刷新或重新打开后自动恢复。
 - **一键加注释**：程序与配置文件（Java、Python、JavaScript/TypeScript、Kotlin、Groovy、C/C++、C#、Go、Rust、PHP、Ruby、Swift、Shell、Batch、YAML、Properties、XML、HTML、Vue/Svelte、CSS/SCSS/Less、SQL、Dockerfile、Makefile 与 JSONC）在文件工具条显示「一键加注释」按钮。点击后由宿主 Agent 直接修改文件，按该语言合法的注释语法在文件顶部及主要/关键位置添加简洁的中文注释，不改动可执行代码、逻辑与格式；完成后自动重新读取文件并展示行级修改对比，且该回复不追加重复的「交给 Agent 执行」按钮。Markdown、纯文本、普通 JSON、`.env`、二进制/图片与截断文件不显示该按钮。
@@ -267,23 +271,26 @@ HTML 预览运行在不透明源沙箱中，并通过 CSP 禁止页面脚本发�
 
 ## 本地操作开关
 
-非只读的本机操作默认全部关闭。页面顶部的「权限设置」对话框提供四个开关；切换后会保存到插件自有数据目录下的 `preferences.json`，并由 Node 服务在对应路由上强制校验（关闭时返回 HTTP 403）：
+非只读的本机操作默认全部关闭。页面顶部的「权限设置」对话框提供五个开关；切换后会保存到插件自有数据目录下的 `preferences.json`，并由 Node 服务在对应路由上强制校验（关闭时返回 HTTP 403）：
 
 - **允许写入项目文件**（`allowFileWrites`，默认关闭）：开启后「编辑」按钮与 `POST /api/file` 才可用。关闭时 `POST /api/file` 返回 403 `writes_disabled`，不会修改任何项目文件。
+- **允许获取最新代码**（`allowVcsSync`，默认关闭）：开启后侧栏「获取最新代码」按钮与 `POST /api/git/sync` 才可用。关闭时该路由返回 403 `vcs_sync_disabled`，不会访问远端版本库或修改工作区；开启后每次执行前仍会弹出确认框，Git 仅执行 `git pull --ff-only`，SVN 执行 `svn --non-interactive update --accept theirs-full`。
 - **允许保存导出文档**（`allowExportSave`，默认关闭）：开启后「导出PDF格式」「导出Word格式」生成的文档才可通过 `POST /api/export-save` 保存到下载目录。关闭时该路由返回 403 `export_save_disabled`，不会写入任何文件。下载目录（`~/Downloads`）不可用（不是目录或无法创建）时返回 500 `downloads_unavailable`，不会回退写入用户主目录。
 - **允许运行本地脚本**（`allowScriptExecution`，默认关闭）：开启后「运行BAT」「运行Shell脚本」与项目名称右侧的 **▶️** 一键运行项目（`POST /api/run-bat`、`POST /api/run-shell`、`POST /api/run-project`）才可用。关闭时这三个路由均返回 403 `script_execution_disabled`，不会启动任何进程或终端。
 - **允许打开任意目录**（`allowCustomRoot`，默认关闭）：开启后才允许使用 📁 目录选择器（`GET /api/dirs`）以及通过 `POST /api/root` 选择当前会话项目目录以外的目录。关闭时这两个路由均返回 403 `custom_root_disabled`，且只接受当前会话的项目目录：服务端通过宿主会话 API（`session: read`）读取该会话的 `workspaceDir` 并校验路径一致；其他路径或未通过校验的请求返回 403 `custom_root_disabled`。
 
-四个开关全部关闭（默认状态）时应用对项目文件为只读模式：只浏览、搜索、预览图片与沙箱 HTML、查看当前会话项目目录的只读 Git diff，不写入项目文件也不启动本机进程。Markdown 导出需单独开启「允许保存导出文档」，开启后只会在下载目录新建文档，不会编辑项目文件，也不依赖「允许写入项目文件」开关。所有 `/api/*` 路由还会拒绝非回环的 `Host` 头与跨源 `Origin` 头，返回 403 `forbidden_origin`。
+五个开关全部关闭（默认状态）时应用对项目文件为只读模式：只浏览、搜索、预览图片与沙箱 HTML、查看当前会话项目目录的只读 Git/SVN 改动与历史，不写入项目文件、不拉取或更新版本库，也不启动本机进程。Markdown 导出需单独开启「允许保存导出文档」，开启后只会在下载目录新建文档，不会编辑项目文件，也不依赖「允许写入项目文件」开关。所有 `/api/*` 路由还会拒绝非回环的 `Host` 头与跨源 `Origin` 头，返回 403 `forbidden_origin`。
 
 ## 测试环境
 
 - MiniMax Code 3.1.27 桌面端，macOS（Apple silicon）。
 - 要求 MiniMax Code 3.1.20 及以上版本（`miniapp/miniapp.json` 中的 `engines.mcode`）。
-- MCP 端点由 `node --test tests/server.test.mjs` 覆盖（初始化、全部 14 个工具的工具清单、搜索与按行读取、目录/大纲/引用、调用图路由与缓存、Git 状态与 diff、提交历史/提交详情/Blame 路由与工具，以及无根目录、路径穿越、符号链接越界的错误码）；`tests/svn.test.mjs` 覆盖 SVN XML/diff/Blame 解析与端到端路由、自动识别、分页、子目录限定、MCP `svn_*` 工具（本机无 `svn`/`svnadmin` 时自动跳过）；托管 MCP 在宿主客户端内的工具发现与调用尚未实测。
+- MCP 端点由 `node --test tests/server.test.mjs` 覆盖（初始化、全部 14 个工具的工具清单、搜索与按行读取、目录/大纲/引用、调用图路由与缓存、Git 状态与 diff、提交历史/提交详情/Blame 路由与工具，以及无根目录、路径穿越、符号链接越界的错误码）；`tests/svn.test.mjs` 覆盖 SVN XML/diff/Blame 解析与端到端路由、自动识别、分页、子目录限定、MCP `svn_*` 工具（本机无 `svn`/`svnadmin` 时自动跳过）；「获取最新代码」由 `tests/server.test.mjs`（Git：默认 403、快进更新、已是最新、本地分叉 `sync_not_ff`、脏工作区冲突 `sync_dirty`、无上游 `sync_no_upstream`）与 `tests/svn.test.mjs`（SVN：默认 403、`theirs-full` 冲突自动采用服务器版本且无残留、已是最新、非版本控制目录 `not_a_repo`）覆盖；完整 `node --test tests/*.test.mjs` 共 92 项通过。托管 MCP 在宿主客户端内的工具发现与调用尚未实测。
 - 客户端验收覆盖（1.2.3–1.2.9；从 1.2.5 起，写入与脚本功能需先开启对应开关）：自动加载当前项目目录树、嵌套目录展开与折叠、点击文件显示高亮内容与行号、二进制文件占位、隐藏文件开关、刷新后状态恢复、全局搜索与点击命中定位行、符号大纲定位与 import 跳转、GBK 编码的 `.bat` 文件显示、图片预览、Git 状态与工作区/暂存区/未跟踪 diff、直接编辑与 `Ctrl/⌘+S` 保存、外部修改冲突保留草稿、AI 会话刷新后恢复、「交给 Agent 执行」后自动展示修改对比、`.bat` 文件显示「运行BAT」按钮且非 Windows 下禁用并提示、shell 脚本显示「运行Shell脚本」按钮且非 shell 文件不显示、HTML 文件顶部显示「预览HTML」按钮并可在沙箱中渲染页面与相对资源，以及浏览器 console 与网络日志无错误、无失败请求。Windows 上调用 `cmd.exe` 实际运行 BAT 的行为需在 Windows 宿主上验证；Linux 下终端模拟器启动需在对应桌面环境验证。1.2.5 的默认关闭「权限设置」对话框已在同一客户端验证（三个开关默认关闭，开启「允许写入项目文件」前「编辑」禁用、开启后可用、关闭后再次禁用），服务端 403 行为由 `node --test tests/server.test.mjs` 覆盖（默认只读模式下文件写入、脚本执行与自定义目录切换均返回 HTTP 403；开启写入开关后保存成功）。1.2.6–1.2.8 的头部项目名称/路径同步、📁 目录选择器与 👀 大纲折叠也在同一客户端验证（头部标题显示项目目录名、刷新同步当前会话项目，📁 按钮位于项目名称前；开启「允许打开任意目录」后目录选择器可浏览子目录、返回上一级、输入绝对路径前往并切换项目，关闭时显示门禁提示并引导到权限设置；点击 👀 折叠与展开大纲与引用），且 console 与网络日志无错误、无失败请求；`node --test tests/server.test.mjs` 同时覆盖 `GET /api/dirs` 默认 403、开启后列出子目录并切换自定义目录。1.2.9 在同一客户端验证：仅 Markdown 文件显示「导出PDF格式」「导出Word格式」按钮，可将 `README.pdf`（9 页，已目视检查首页标题层级、加粗、行内代码、链接与中文）与 `README.docx`（有效 OOXML 压缩包，中文内容可提取）保存到 `~/Downloads` 且不覆盖已有文件；临时 Python 文件显示「一键加注释」按钮，点击后调用宿主 Agent 添加简洁中文注释且未改动可执行代码，并自动展示修改对比；截断大文件的 Markdown 导出与 Microsoft Word 中打开 `.docx` 的显示效果未单独验证。1.2.10 在同一客户端验证：工作区根目录无可用启动清单时 **▶️** 按钮禁用并显示说明；切换到临时 Node 测试项目（`package.json` 的 `dev` 脚本）后按钮启用且悬停显示识别到的命令，点击后页面显示「已启动：npm run dev」，macOS Terminal 在项目根目录打开并执行 `npm run dev`，窗口可看到脚本输出与 `[Process exited with code 0]`，退出后停留在项目目录提示符且无挂起作业；切回原项目后按钮恢复禁用。`node --test tests/server.test.mjs` 覆盖 Node/Python/Java/Go/根目录脚本识别、未识别与无目录状态，以及 `POST /api/run-project` 默认返回 HTTP 403。Python/Java/Go 项目的实际启动与 Windows/Linux 终端启动未单独验证。1.2.11 在同一客户端验证：无启动入口时悬浮 ▶️ 显示未识别原因与支持清单；临时 Node 测试项目关闭「允许运行本地脚本」后悬浮显示不可点击原因与开启路径，重新开启后恢复可点击并显示识别命令。1.2.12 新增内置 Skill `skills/ide-tree-guide/SKILL.md`，并通过社区仓库 `npm run check` 与 `npm run validate` 校验（Skill frontmatter、manifest 引用与包结构均通过）。
 
 - 1.8.0 的 Markdown 渲染预览已在同一客户端验证：`.md` 文件工具条显示「预览Markdown」与导出按钮；打开 README（中/英文）预览后正确渲染标题、段落、加粗、行内代码、本地图片（`docs/preview.png` 正常加载）、引用块、表格与代码块；右侧目录列出 h1–h4 标题，点击「Data & access」平滑滚动到对应章节并高亮，工具条「目录」按钮可隐藏与恢复目录；点击顶部「刷新」后仍保持预览并重新渲染；点击「返回源码」回到源码视图。另用临时 Markdown 文件验证：YAML front matter 折叠块、标题锚点去重（重复标题生成 `md-代码块-2`）、`js` 代码块语法高亮与复制按钮，点击「复制」后按钮变为「已复制」并在 1.5 秒后恢复，系统剪贴板（`pbpaste`）读到的内容与代码块完全一致；嵌套列表、只读任务列表勾选态、表格列对齐；点击页内锚点「跳到页面底部」后滚动到「底部章节」（标题带 `is-target` 高亮、目录项「底部章节」激活、URL hash 不变）；项目内相对链接点击后在应用内打开 `README.md`（自动退出预览）、外部链接 `target="_blank"`、外部图片仅显示占位链接不加载、内联 `<script>` 不执行；越界链接拒绝、front matter 与锚点解析等纯函数由 `node --test tests/markdown-preview.test.mjs` 覆盖，完整 `node --test tests/*.test.mjs` 通过。浅色主题通过 `data-theme="light"` 实测并目视检查截图：白色背景、`#171717` 文字、`#fafafa` 代码块/目录/引用底色与蓝色链接正常。窄屏因 Electron 面板无法由 Agent 直接缩放，改用同源 800px iframe 加载真实应用验证：媒体查询命中、`.md-preview-body` 为 `column-reverse`、目录移至顶部（宽度与文档区一致、`max-height` 约 28vh、左边框 0、底边框 1px）、文档区内边距 18px、「目录」按钮可隐藏并恢复目录。浏览器 console 与网络日志无错误、无失败请求。
+
+- 1.12.0 的「获取最新代码」已在同一客户端验证：切到本地 Git 测试仓库并打开「Git 改动」后显示「获取最新代码」按钮；未开启权限时点击会打开「权限设置」并提示先开启「允许获取最新代码」；勾选后点击按钮弹出确认框说明 `git pull --ff-only`，确认后显示「已快进到远端最新代码」且工作区文件与列表同步刷新；制造本地未提交改动与远端更新冲突后，弹窗展示 `git pull` 原始输出与「本地未提交的改动与远端更新冲突…」提示，工作区本地改动未被覆盖；切到本地 SVN 测试仓库（本地修改 `a.txt`，服务器版本修改 `a.txt` 并新增 `c.txt`）后，确认框说明 `svn update --accept theirs-full`，确认后显示「已更新到 r3，共 2 项变更」，侧栏刷新为「当前版本：r3，工作区干净」，`a.txt` 为服务器版本且 `c.txt` 已检出；再次获取显示「已是最新：r3」；验收后已关闭该开关并切回插件仓库目录。Windows 上的 Git/SVN 同步未单独验证。
 
 ## 数据与访问
 
@@ -291,9 +298,10 @@ HTML 预览运行在不透明源沙箱中，并通过 CSP 禁止页面脚本发�
 - **写入的文件**：
   - 项目文件（需手动开启，默认关闭）：仅在「权限设置」中开启「允许写入项目文件」后，且用户在编辑器中主动点击保存（或触发保存快捷键）时，才写入当前打开的文件。保存前校验路径不越界、文件为 UTF-8 未截断文本，以 sha256 `contentHash` 做乐观锁（冲突时返回 409 并保留草稿，不覆盖外部修改）；采用「临时文件 + rename」原子写入，保留 UTF-8 BOM、CRLF 行尾与文件权限。本应用不会自行修改项目中的其他文件。
   - 导出的文档（用户主动操作）：在 Markdown 文件上点击「导出PDF格式」或「导出Word格式」时，页面将生成的 PDF 或 DOCX 字节发送到本地 `POST /api/export-save` 路由，在用户下载目录（`~/Downloads`）新建文件（需先开启「允许保存导出文档」；下载目录不可用时返回错误，不回退用户主目录）。同名文件不会被覆盖，而是追加序号（如 `name (1).pdf`）；基础文件名会过滤路径分隔符与控制字符。该路由单文档上限 48 MB，仅在明确点击导出按钮时触发。
-  - 插件自有状态：Mini App 自有数据目录（`context.dataDir`）下的 `state.json`（选中的项目目录、展开目录、选中文件、隐藏文件开关、界面缩放比例）、`ai-state.json`（AI 会话 ID 与有界消息记录，最多保留 200 条、单条 20,000 字符）与 `preferences.json`（四个本地操作开关，默认全部关闭），均采用原子写入。不会修改或删除项目目录中的其他内容。
-- **网络**：无。应用不发起任何对外网络请求，不访问外部主机，不上报遥测，所有数据都保存在本机。
-- **进程**：MiniMax Code 启动的包内 Node 服务（`miniapp/node/server.mjs`）；查看 Git 改动、diff、提交历史或 Blame 时以只读方式调用本机 `git`（`git status`、`git diff`、`git log`、`git show`、`git blame`、`git ls-files` 等只读子命令）；SVN 工作副本则调用本机 `svn`（`svn info`、`svn status`、`svn diff`、`svn log`、`svn blame`，全部附加 `--non-interactive`），均通过 `execFile` 直接传参、不经过 shell、不使用 `--` 之外的路径拼接，并限制输出大小；SVN 读取同样不依赖交互输入，凭据沿用本机 SVN 客户端配置。本地脚本执行默认关闭（见[本地操作开关](#本地操作开关)）；「允许运行本地脚本」未开启时，`POST /api/run-bat`、`POST /api/run-shell` 与 `POST /api/run-project` 返回 HTTP 403 `script_execution_disabled`，不会启动任何进程或终端。`GET /api/run-project` 为只读识别：只读取当前项目根目录内的清单文件和文件名以选择固定启动命令。开启后，在 Windows 上，仅当用户点击 `.bat` 文件工具条中的「运行BAT」按钮时，才通过 `cmd.exe` 在新控制台窗口启动运行该文件（工作目录为文件所在目录）；在 macOS 上，点击 `.sh`/`.bash`/`.zsh` 文件的「运行Shell脚本」按钮时，会在系统临时目录生成一个一次性 `.command` 包装脚本（约 5 分钟后清理），并通过系统 Terminal 在新窗口运行；在 Linux 上则尝试 `gnome-terminal`、`konsole`、`xfce4-terminal`、`x-terminal-emulator`、`kitty`、`alacritty`、`xterm` 等已安装的终端模拟器（需要图形桌面环境）。点击顶部 **▶️** 按钮时，通过相同的终端启动路径在项目根目录运行服务端识别出的项目命令（macOS/Linux 使用调用用户登录 shell 的临时 `.command` 包装脚本；Windows 打开新的 `cmd` 窗口），根目录启动脚本复用现有 `.bat`/`.sh` 启动逻辑；Windows 下参数含 cmd 特殊字符会被拒绝。页面无法传入任意命令，识别只根据项目清单套用固定命令模板。命令均以当前用户权限执行项目代码，请开启开关后只运行可信项目。本应用不会自动运行任何脚本，也不会在不支持的系统上执行对应脚本。非 Git 仓库或缺少 `git` 时自动降级。
+  - 版本库工作区（需手动开启，默认关闭）：仅在开启「允许获取最新代码」、点击侧栏「获取最新代码」并在确认弹窗点击「确认获取」后，本地服务才会在所选项目根目录执行 `git pull --ff-only` 或 `svn update --accept theirs-full`，由本机 Git/SVN 按项目已有的远端配置拉取更新并修改工作区文件（SVN 冲突自动采用服务器版本）。不会执行任意命令，也不会强制推送或改写本地提交。
+  - 插件自有状态：Mini App 自有数据目录（`context.dataDir`）下的 `state.json`（选中的项目目录、展开目录、选中文件、隐藏文件开关、界面缩放比例）、`ai-state.json`（AI 会话 ID 与有界消息记录，最多保留 200 条、单条 20,000 字符）与 `preferences.json`（五个本地操作开关，默认全部关闭），均采用原子写入。不会修改或删除项目目录中的其他内容。
+- **网络**：应用自身不发起任何对外网络请求、不访问外部主机、不上报遥测，所有数据都保存在本机；仅当用户开启「允许获取最新代码」并确认后，才会由本机 `git pull` / `svn update` 访问项目已配置的远端版本库。
+- **进程**：MiniMax Code 启动的包内 Node 服务（`miniapp/node/server.mjs`）；查看 Git 改动、diff、提交历史或 Blame 时以只读方式调用本机 `git`（`git status`、`git diff`、`git log`、`git show`、`git blame`、`git ls-files` 等只读子命令）；SVN 工作副本则调用本机 `svn`（`svn info`、`svn status`、`svn diff`、`svn log`、`svn blame`，全部附加 `--non-interactive`），均通过 `execFile` 直接传参、不经过 shell、不使用 `--` 之外的路径拼接，并限制输出大小；SVN 读取同样不依赖交互输入，凭据沿用本机 SVN 客户端配置。获取最新代码时调用 `git pull --ff-only`（设置 `GIT_TERMINAL_PROMPT=0`、`GCM_INTERACTIVE=never` 禁止交互提示）或 `svn --non-interactive update --accept theirs-full`，超时 120 秒。本地脚本执行默认关闭（见[本地操作开关](#本地操作开关)）；「允许运行本地脚本」未开启时，`POST /api/run-bat`、`POST /api/run-shell` 与 `POST /api/run-project` 返回 HTTP 403 `script_execution_disabled`，不会启动任何进程或终端。`GET /api/run-project` 为只读识别：只读取当前项目根目录内的清单文件和文件名以选择固定启动命令。开启后，在 Windows 上，仅当用户点击 `.bat` 文件工具条中的「运行BAT」按钮时，才通过 `cmd.exe` 在新控制台窗口启动运行该文件（工作目录为文件所在目录）；在 macOS 上，点击 `.sh`/`.bash`/`.zsh` 文件的「运行Shell脚本」按钮时，会在系统临时目录生成一个一次性 `.command` 包装脚本（约 5 分钟后清理），并通过系统 Terminal 在新窗口运行；在 Linux 上则尝试 `gnome-terminal`、`konsole`、`xfce4-terminal`、`x-terminal-emulator`、`kitty`、`alacritty`、`xterm` 等已安装的终端模拟器（需要图形桌面环境）。点击顶部 **▶️** 按钮时，通过相同的终端启动路径在项目根目录运行服务端识别出的项目命令（macOS/Linux 使用调用用户登录 shell 的临时 `.command` 包装脚本；Windows 打开新的 `cmd` 窗口），根目录启动脚本复用现有 `.bat`/`.sh` 启动逻辑；Windows 下参数含 cmd 特殊字符会被拒绝。页面无法传入任意命令，识别只根据项目清单套用固定命令模板。命令均以当前用户权限执行项目代码，请开启开关后只运行可信项目。本应用不会自动运行任何脚本，也不会在不支持的系统上执行对应脚本。非 Git 仓库或缺少 `git` 时自动降级。
 - **Agent 访问**：仅在用户点击 AI 操作、发送问题、点击「一键加注释」或点击「交给 Agent 执行」时，通过宿主 `window.miniapp.agent` API 在当前会话的 Agent 上发起一轮对话。提示词会附带项目根目录、文件相对路径以及（如有）选中行范围和代码片段或 diff 摘要。「一键加注释」要求宿主 Agent 直接编辑目标文件以添加中文注释（Agent 的编辑操作走其自身授权流程），「交给 Agent 执行」把修改要求交给宿主 Agent，本应用不直接应用 AI 补丁；修改后本应用仅重新读取目标文件并展示本地对比。本应用自身不调用外部模型 API，不保存任何密钥，也不读取会话消息内容（仅使用 `window.miniapp.session.get()` 返回的 `workspaceDir`）。1.3.0 起，宿主 Agent 还可通过托管 MCP 工具读取同一项目根目录内的目录、文件行、符号/引用与 Git 状态/diff；1.10.0 起还可读取提交历史（`idetree.git_log`）与行级 Blame（`idetree.git_blame`）；1.11.0 起支持 SVN 工作副本（`idetree.svn_status`、`idetree.svn_diff`、`idetree.svn_log`、`idetree.svn_blame`）；这些工具只读，不增加写入或执行能力。
 - **HTML 预览隔离**：预览内容由主页面通过只读 `/preview/` 路由抓取并内联本地资源后，以 `srcdoc` 交给 `sandbox="allow-scripts allow-modals allow-popups"`（不含 `allow-same-origin`）的 `iframe` 渲染，运行在不透明源（opaque origin）中，不能读取或修改编辑器页面 DOM、存储或调用 `/api/*`。内联文档注入 CSP，禁止脚本发起的网络请求（`connect-src 'none'`，即 `fetch`/XHR/WebSocket 等）与表单提交（`form-action 'none'`），并禁止 `<object>` 嵌入；页面显式引用的 http/https 外部资源（如 CDN 脚本、图片、字体、外部 iframe）仍可加载，请只预览可信的 HTML 文件。
 - **设备访问**：不使用麦克风、摄像头、系统通知或宿主导航读取。

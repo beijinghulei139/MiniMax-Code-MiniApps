@@ -104,6 +104,7 @@ test('default read-only mode rejects file writes and script execution with HTTP 
       allowScriptExecution: false,
       allowCustomRoot: false,
       allowExportSave: false,
+      allowVcsSync: false,
     });
 
     // 默认只允许打开当前会话的项目目录（由服务端通过会话 API 校验）
@@ -135,6 +136,11 @@ test('default read-only mode rejects file writes and script execution with HTTP 
     });
     assert.equal(exportDisabled.status, 403);
     assert.equal((await exportDisabled.json()).error, 'export_save_disabled');
+
+    /* 修改备注：2026-12-27，Mavis，默认只读模式下「获取最新代码」同样被拒绝 */
+    const syncDisabled = await postJson('/api/git/sync', {});
+    assert.equal(syncDisabled.status, 403);
+    assert.equal((await syncDisabled.json()).error, 'vcs_sync_disabled');
 
     // 默认只读模式：本地脚本执行被拒绝
     const batRes = await postJson('/api/run-bat', { path: 'run.bat' });
@@ -1196,6 +1202,133 @@ test('git history routes and MCP tools expose read-only log, commit detail and b
     assert.equal(mcpBlame.lines.length, 2);
     const mcpError = await mcpToolError(base, 'idetree.git_blame', { path: '../etc/passwd' });
     assert.equal(mcpError.error.code, 'outside_root');
+  } finally {
+    await lifecycle.dispose();
+    controller.abort();
+    await rm(baseDir, { recursive: true, force: true });
+  }
+});
+
+/* 修改备注：2026-12-27，Mavis，
+   测试「获取最新代码」：默认受 allowVcsSync 开关保护；Git 使用 pull --ff-only，
+   覆盖快进更新、已是最新、本地分叉、脏工作区冲突与无上游分支等结果 */
+test('git sync runs pull --ff-only behind the allowVcsSync switch and reports failures', async () => {
+  const baseDir = await mkdtemp(join(tmpdir(), 'minimax-ide-tree-sync-test-'));
+  const originDir = join(baseDir, 'origin.git');
+  const workspaceDir = join(baseDir, 'workspace');
+  const otherDir = join(baseDir, 'other');
+  const noUpstreamDir = join(baseDir, 'no-upstream');
+  const dataDir = join(baseDir, 'data');
+  await mkdir(dataDir, { recursive: true });
+
+  const gitAt = (cwd, args) => execFileAsync('git', ['-C', cwd, ...args]);
+  await execFileAsync('git', ['init', '-q', '--bare', originDir]);
+  await execFileAsync('git', ['-C', originDir, 'symbolic-ref', 'HEAD', 'refs/heads/main']);
+  await execFileAsync('git', ['clone', '-q', originDir, workspaceDir]);
+  await gitAt(workspaceDir, ['config', 'user.email', 'test@example.com']);
+  await gitAt(workspaceDir, ['config', 'user.name', 'Test']);
+  await writeFile(join(workspaceDir, 'app.js'), 'v1\n', 'utf8');
+  await gitAt(workspaceDir, ['add', 'app.js']);
+  await gitAt(workspaceDir, ['commit', '-q', '-m', 'initial']);
+  await gitAt(workspaceDir, ['push', '-q', '-u', 'origin', 'HEAD']);
+
+  await execFileAsync('git', ['clone', '-q', originDir, otherDir]);
+  await gitAt(otherDir, ['config', 'user.email', 'other@example.com']);
+  await gitAt(otherDir, ['config', 'user.name', 'Other']);
+  await writeFile(join(otherDir, 'app.js'), 'v2\n', 'utf8');
+  await gitAt(otherDir, ['commit', '-q', '-am', 'remote update']);
+  await gitAt(otherDir, ['push', '-q']);
+
+  await mkdir(noUpstreamDir, { recursive: true });
+  await gitAt(noUpstreamDir, ['init', '-q']);
+  await gitAt(noUpstreamDir, ['config', 'user.email', 'test@example.com']);
+  await gitAt(noUpstreamDir, ['config', 'user.name', 'Test']);
+  await writeFile(join(noUpstreamDir, 'app.js'), 'solo\n', 'utf8');
+  await gitAt(noUpstreamDir, ['add', 'app.js']);
+  await gitAt(noUpstreamDir, ['commit', '-q', '-m', 'solo']);
+
+  const port = await freePort();
+  const controller = new AbortController();
+  const workspaces = { 'session-1': workspaceDir, 'session-2': noUpstreamDir };
+  const context = {
+    pluginId: 'minimax-ide-tree',
+    pluginRoot: packageRoot,
+    dataDir,
+    listen: { host: '127.0.0.1', port },
+    signal: controller.signal,
+    session: {
+      async get(sessionId) {
+        if (workspaces[sessionId]) return { sessionId, workspaceDir: workspaces[sessionId], isDefaultWorkspace: false };
+        const error = new Error('session_not_found');
+        error.code = 'SESSION_NOT_FOUND';
+        throw error;
+      },
+    },
+    logger: { debug() {}, info() {}, warn() {}, error() {} },
+  };
+  const lifecycle = await start(context);
+  const base = `http://127.0.0.1:${port}`;
+  const jsonHeaders = { 'content-type': 'application/json', origin: base };
+  const postJson = (path, body) =>
+    fetch(`${base}${path}`, { method: 'POST', headers: jsonHeaders, body: JSON.stringify(body) });
+
+  try {
+    const open = await postJson('/api/root', { path: workspaceDir, sessionId: 'session-1' });
+    assert.equal(open.status, 200);
+
+    // 默认关闭：返回 403 且工作区保持旧内容
+    const disabled = await postJson('/api/git/sync', {});
+    assert.equal(disabled.status, 403);
+    assert.equal((await disabled.json()).error, 'vcs_sync_disabled');
+    assert.equal(await readFile(join(workspaceDir, 'app.js'), 'utf8'), 'v1\n');
+
+    const enabled = await postJson('/api/preferences', { allowVcsSync: true });
+    assert.equal(enabled.status, 200);
+    assert.equal((await enabled.json()).allowVcsSync, true);
+
+    // 快进更新：拉到远端最新提交
+    const updated = await (await postJson('/api/git/sync', {})).json();
+    assert.equal(updated.vcs, 'git');
+    assert.equal(updated.ok, true);
+    assert.equal(updated.upToDate, false);
+    assert.equal(updated.fastForward, true);
+    assert.equal(await readFile(join(workspaceDir, 'app.js'), 'utf8'), 'v2\n');
+
+    // 再次获取：已是最新
+    const latest = await (await postJson('/api/git/sync', {})).json();
+    assert.equal(latest.ok, true);
+    assert.equal(latest.upToDate, true);
+
+    // 本地与远端分叉：--ff-only 拒绝执行，工作区保持本地提交内容
+    await writeFile(join(workspaceDir, 'app.js'), 'local\n', 'utf8');
+    await gitAt(workspaceDir, ['commit', '-q', '-am', 'local change']);
+    await writeFile(join(otherDir, 'app.js'), 'remote\n', 'utf8');
+    await gitAt(otherDir, ['commit', '-q', '-am', 'remote change']);
+    await gitAt(otherDir, ['push', '-q']);
+    const diverged = await (await postJson('/api/git/sync', {})).json();
+    assert.equal(diverged.ok, false);
+    assert.equal(diverged.reason, 'sync_not_ff');
+    assert.equal(typeof diverged.output, 'string');
+    assert.equal(diverged.output.length > 0, true);
+    assert.equal(await readFile(join(workspaceDir, 'app.js'), 'utf8'), 'local\n');
+
+    // 未提交的本地改动与远端更新冲突：中止且保留本地未提交内容
+    await gitAt(workspaceDir, ['fetch', '-q']);
+    await gitAt(workspaceDir, ['reset', '-q', '--hard', 'origin/main']);
+    await writeFile(join(workspaceDir, 'app.js'), 'dirty\n', 'utf8');
+    await writeFile(join(otherDir, 'app.js'), 'remote2\n', 'utf8');
+    await gitAt(otherDir, ['commit', '-q', '-am', 'remote change 2']);
+    await gitAt(otherDir, ['push', '-q']);
+    const dirty = await (await postJson('/api/git/sync', {})).json();
+    assert.equal(dirty.ok, false);
+    assert.equal(dirty.reason, 'sync_dirty');
+    assert.equal(await readFile(join(workspaceDir, 'app.js'), 'utf8'), 'dirty\n');
+
+    // 没有上游分支的仓库
+    await postJson('/api/root', { path: noUpstreamDir, sessionId: 'session-2' });
+    const noUpstream = await (await postJson('/api/git/sync', {})).json();
+    assert.equal(noUpstream.ok, false);
+    assert.equal(noUpstream.reason, 'sync_no_upstream');
   } finally {
     await lifecycle.dispose();
     controller.abort();

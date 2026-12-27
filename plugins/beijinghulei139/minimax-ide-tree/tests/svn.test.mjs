@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { createServer } from 'node:http';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -510,6 +510,126 @@ test('non-versioned directories report not_a_repo and SVN tools stay unavailable
     const mcpStatus = await mcpTool(base, 'idetree.svn_status');
     assert.equal(mcpStatus.available, false);
     assert.equal(mcpStatus.reason, 'not_a_repo');
+    // 开启获取最新代码开关后，非版本控制目录仍返回 not_a_repo
+    const enableSync = await fetch(`${base}/api/preferences`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', origin: base },
+      body: JSON.stringify({ allowVcsSync: true }),
+    });
+    assert.equal(enableSync.status, 200);
+    const syncRes = await fetch(`${base}/api/git/sync`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', origin: base },
+    });
+    const syncBody = await syncRes.json();
+    assert.equal(syncRes.status, 200);
+    assert.equal(syncBody.ok, false);
+    assert.equal(syncBody.available, false);
+    assert.equal(syncBody.reason, 'not_a_repo');
+  } finally {
+    await lifecycle.dispose();
+    controller.abort();
+    await rm(baseDir, { recursive: true, force: true });
+  }
+});
+
+/* 修改备注：2026-12-27，Mavis，
+   测试 SVN「获取最新代码」：默认受 allowVcsSync 开关保护；svn update 使用 --accept theirs-full，
+   冲突自动采用服务器版本且不留下冲突标记 */
+test('SVN sync runs update with theirs-full conflicts behind the allowVcsSync switch', { skip: !(await hasSvnCli()) }, async () => {
+  const baseDir = await mkdtemp(join(tmpdir(), 'minimax-ide-tree-svn-sync-test-'));
+  const repoDir = join(baseDir, 'repo');
+  const workspaceDir = join(baseDir, 'workspace');
+  const otherDir = join(baseDir, 'other');
+  const dataDir = join(baseDir, 'data');
+  await mkdir(dataDir, { recursive: true });
+  const svn = (args, cwd = baseDir) => execFileAsync('svn', ['--non-interactive', ...args], { cwd });
+  await execFileAsync('svnadmin', ['create', repoDir]);
+  const repoUrl = `file://${repoDir}`;
+  await svn(['mkdir', `${repoUrl}/trunk`, '-m', 'init layout', '--username', 'admin']);
+  await svn(['checkout', '-q', `${repoUrl}/trunk`, workspaceDir]);
+  await svn(['checkout', '-q', `${repoUrl}/trunk`, otherDir]);
+  await writeFile(join(workspaceDir, 'a.txt'), 'base-a\n', 'utf8');
+  await writeFile(join(workspaceDir, 'b.txt'), 'base-b\n', 'utf8');
+  await svn(['add', 'a.txt', 'b.txt'], workspaceDir);
+  await svn(['commit', '-m', 'base files', '--username', 'alice'], workspaceDir);
+  await svn(['update', '-q'], otherDir);
+
+  // 测试工作副本中的本地未提交修改（与服务器改动同一批文件）
+  await writeFile(join(workspaceDir, 'a.txt'), 'local-a\n', 'utf8');
+  await writeFile(join(workspaceDir, 'b.txt'), 'local-b\n', 'utf8');
+
+  // 另一个工作副本提交服务器版本与新增文件
+  await writeFile(join(otherDir, 'a.txt'), 'server-a\n', 'utf8');
+  await writeFile(join(otherDir, 'b.txt'), 'server-b\n', 'utf8');
+  await writeFile(join(otherDir, 'c.txt'), 'server-c\n', 'utf8');
+  await svn(['add', 'c.txt'], otherDir);
+  await svn(['commit', '-m', 'server changes', '--username', 'bob'], otherDir);
+
+  const port = await freePort();
+  const controller = new AbortController();
+  const context = {
+    pluginId: 'minimax-ide-tree',
+    pluginRoot: packageRoot,
+    dataDir,
+    listen: { host: '127.0.0.1', port },
+    signal: controller.signal,
+    session: {
+      async get(sessionId) {
+        if (sessionId === 'session-1') return { sessionId, workspaceDir, isDefaultWorkspace: false };
+        const error = new Error('session_not_found');
+        error.code = 'SESSION_NOT_FOUND';
+        throw error;
+      },
+    },
+    logger: { debug() {}, info() {}, warn() {}, error() {} },
+  };
+  const lifecycle = await start(context);
+  const base = `http://127.0.0.1:${port}`;
+  const jsonHeaders = { 'content-type': 'application/json', origin: base };
+  const postJson = (path, body) =>
+    fetch(`${base}${path}`, { method: 'POST', headers: jsonHeaders, body: JSON.stringify(body) });
+
+  try {
+    const open = await postJson('/api/root', { path: workspaceDir, sessionId: 'session-1' });
+    assert.equal(open.status, 200);
+
+    // 默认关闭：返回 403 且本地修改保持不变
+    const disabled = await postJson('/api/git/sync', {});
+    assert.equal(disabled.status, 403);
+    assert.equal((await disabled.json()).error, 'vcs_sync_disabled');
+    assert.equal(await readFile(join(workspaceDir, 'a.txt'), 'utf8'), 'local-a\n');
+
+    const enabled = await postJson('/api/preferences', { allowVcsSync: true });
+    assert.equal(enabled.status, 200);
+    assert.equal((await enabled.json()).allowVcsSync, true);
+
+    // 冲突文件以服务器版本为准，新增文件拉取到本地
+    const updated = await (await postJson('/api/git/sync', {})).json();
+    assert.equal(updated.vcs, 'svn');
+    assert.equal(updated.ok, true);
+    assert.equal(updated.upToDate, false);
+    assert.equal(updated.revision, 3);
+    const changedByPath = new Map(updated.changed.map((item) => [item.path, item.action]));
+    assert.equal(changedByPath.get('a.txt') !== undefined, true);
+    assert.equal(changedByPath.get('b.txt') !== undefined, true);
+    assert.equal(changedByPath.get('c.txt'), 'A');
+    assert.equal(await readFile(join(workspaceDir, 'a.txt'), 'utf8'), 'server-a\n');
+    assert.equal(await readFile(join(workspaceDir, 'b.txt'), 'utf8'), 'server-b\n');
+    assert.equal(await readFile(join(workspaceDir, 'c.txt'), 'utf8'), 'server-c\n');
+    // 自动解决冲突后工作副本应保持干净、无冲突残留文件
+    const status = await (await fetch(`${base}/api/git/status`)).json();
+    assert.equal(status.vcs, 'svn');
+    assert.deepEqual(status.files, []);
+    const entries = await readdir(workspaceDir);
+    assert.equal(entries.some((name) => /\.(mine|r\d+)$/.test(name)), false);
+
+    // 再次获取：已是最新
+    const latest = await (await postJson('/api/git/sync', {})).json();
+    assert.equal(latest.ok, true);
+    assert.equal(latest.upToDate, true);
+    assert.equal(latest.revision, 3);
+    assert.deepEqual(latest.changed, []);
   } finally {
     await lifecycle.dispose();
     controller.abort();

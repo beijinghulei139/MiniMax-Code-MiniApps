@@ -295,12 +295,14 @@ const MCP_TOOLS = Object.freeze([
 /** 默认关闭的高风险本地操作开关（文件写入、脚本执行、任意目录切换、导出文档保存）。 */
 /* 修改备注：2026-12-24，Mavis，
    新增导出文档保存开关 allowExportSave（默认关闭），将 POST /api/export-save 纳入默认只读边界 */
-const PREFERENCE_KEYS = ['allowFileWrites', 'allowScriptExecution', 'allowCustomRoot', 'allowExportSave'];
+/* 修改备注：2026-12-27，Mavis，新增默认关闭的「允许获取最新代码」开关 allowVcsSync，控制 POST /api/git/sync */
+const PREFERENCE_KEYS = ['allowFileWrites', 'allowScriptExecution', 'allowCustomRoot', 'allowExportSave', 'allowVcsSync'];
 const DEFAULT_PREFERENCES = Object.freeze({
   allowFileWrites: false,
   allowScriptExecution: false,
   allowCustomRoot: false,
   allowExportSave: false,
+  allowVcsSync: false,
 });
 /** Host / Origin 防御性校验允许的本机回环主机名。 */
 const LOOPBACK_HOSTNAMES = new Set(['127.0.0.1', 'localhost', '::1']);
@@ -2283,6 +2285,162 @@ async function readVcsTextLines(root, relPath) {
   return lines.map((line) => (line.endsWith('\r') ? line.slice(0, -1) : line));
 }
 
+// ---------- 获取最新代码（Git pull --ff-only / SVN update） ----------
+
+const MAX_SYNC_OUTPUT_CHARS = 4000;
+const VCS_SYNC_TIMEOUT_MS = 120000;
+
+/**
+ * 把获取最新代码的命令输出整理为安全可展示的文本（去 ANSI、统一换行、截断）。
+ * @param {string} text 原始输出
+ * @returns {string} 整理后的文本
+ */
+function clipSyncOutput(text) {
+  const cleaned = String(text || '')
+    .replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, '')
+    .replace(/\r\n?/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+  if (cleaned.length <= MAX_SYNC_OUTPUT_CHARS) return cleaned;
+  return `${cleaned.slice(0, MAX_SYNC_OUTPUT_CHARS)}\n…（输出已截断）`;
+}
+
+/**
+ * 把 git pull --ff-only 失败原因归类为稳定的错误码。
+ * @param {object} error 错误对象
+ * @returns {string} 原因码
+ */
+function gitSyncFailureReason(error) {
+  if (!error) return 'sync_failed';
+  const code = error.code;
+  if (code === 'ENOENT') return 'git_unavailable';
+  if (code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') return 'too_large';
+  if (error.killed) return 'timeout';
+  const stderr = String(error.stderr || '');
+  if (/not a git repository/i.test(stderr)) return 'not_a_repo';
+  if (/no tracking information|no upstream|not currently on a branch|has no upstream/i.test(stderr)) {
+    return 'sync_no_upstream';
+  }
+  if (/not possible to fast-forward|non-fast-forward|diverging branches|refusing to merge unrelated histories/i.test(stderr)) {
+    return 'sync_not_ff';
+  }
+  if (
+    /local changes to the following files would be overwritten|untracked working tree files would be overwritten|please commit your changes|commit your changes or stash them|would be overwritten by merge/i.test(
+      stderr,
+    )
+  ) {
+    return 'sync_dirty';
+  }
+  if (
+    /authentication failed|could not read username|could not read password|permission denied|terminal prompts disabled|returned error: (401|403)|access denied/i.test(
+      stderr,
+    )
+  ) {
+    return 'sync_auth';
+  }
+  if (
+    /could not resolve host|failed to connect|unable to access|connection timed out|operation timed out|network is unreachable|connection reset|ssl_error/i.test(
+      stderr,
+    )
+  ) {
+    return 'sync_network';
+  }
+  return 'sync_failed';
+}
+
+/**
+ * 在项目根目录内执行 git pull --ff-only（不经 shell、禁止交互式凭据提示）。
+ * @param {string} root 项目根目录
+ * @returns {Promise<{ ok: boolean, stdout?: string, stderr?: string, reason?: string }>} 执行结果
+ */
+async function runGitSync(root) {
+  try {
+    const result = await execFileAsync(
+      'git',
+      ['-C', root, '--no-pager', '-c', 'core.quotepath=false', '-c', 'color.ui=false', 'pull', '--ff-only'],
+      {
+        encoding: 'utf8',
+        maxBuffer: MAX_GIT_OUTPUT_BYTES,
+        timeout: VCS_SYNC_TIMEOUT_MS,
+        windowsHide: true,
+        env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' },
+      },
+    );
+    return { ok: true, stdout: String(result.stdout || ''), stderr: String(result.stderr || '') };
+  } catch (error) {
+    return {
+      ok: false,
+      reason: gitSyncFailureReason(error),
+      stdout: String((error && error.stdout) || ''),
+      stderr: String((error && error.stderr) || ''),
+    };
+  }
+}
+
+/**
+ * 把 svn update 失败原因归类为稳定的错误码。
+ * @param {object} error 错误对象
+ * @returns {string} 原因码
+ */
+function svnSyncFailureReason(error) {
+  if (!error) return 'sync_failed';
+  const code = error.code;
+  if (code === 'ENOENT') return 'svn_unavailable';
+  if (code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') return 'too_large';
+  if (error.killed) return 'timeout';
+  const stderr = String(error.stderr || '');
+  if (/E155007|is not a working copy|not a working copy/i.test(stderr)) return 'not_a_repo';
+  if (/E170001|authentication failed|authorization failed|no credentials/i.test(stderr)) return 'sync_auth';
+  if (/E170013|unable to connect|could not resolve|connection timed out|operation timed out/i.test(stderr)) {
+    return 'sync_network';
+  }
+  if (/E155004|is locked/i.test(stderr)) return 'sync_locked';
+  return 'sync_failed';
+}
+
+/**
+ * 在项目根目录内执行 svn update：强制非交互，冲突自动采用服务器版本（--accept theirs-full）。
+ * @param {string} root 项目根目录
+ * @returns {Promise<{ ok: boolean, stdout?: string, stderr?: string, reason?: string }>} 执行结果
+ */
+async function runSvnSync(root) {
+  try {
+    const result = await execFileAsync('svn', ['--non-interactive', 'update', '--accept', 'theirs-full'], {
+      cwd: root,
+      encoding: 'utf8',
+      maxBuffer: MAX_GIT_OUTPUT_BYTES,
+      timeout: VCS_SYNC_TIMEOUT_MS,
+      windowsHide: true,
+    });
+    return { ok: true, stdout: String(result.stdout || ''), stderr: String(result.stderr || '') };
+  } catch (error) {
+    return {
+      ok: false,
+      reason: svnSyncFailureReason(error),
+      stdout: String((error && error.stdout) || ''),
+      stderr: String((error && error.stderr) || ''),
+    };
+  }
+}
+
+/**
+ * 解析 svn update 输出，汇总更新的文件与目标版本号。
+ * @param {string} stdout svn update 输出
+ * @returns {{ upToDate: boolean, revision: number | null, changed: { action: string, path: string }[] }} 摘要
+ */
+function parseSvnUpdateSummary(stdout) {
+  const text = String(stdout || '');
+  const changed = [];
+  for (const line of text.split(/\r?\n/)) {
+    const match = /^([ADUGRC])\s+(.+?)\s*$/.exec(line);
+    if (match) changed.push({ action: match[1], path: match[2] });
+  }
+  const revisionMatch = /(?:Updated to|At|Checked out) revision (\d+)/i.exec(text);
+  const revision = revisionMatch ? Number(revisionMatch[1]) : null;
+  const upToDate = /At revision \d+/i.test(text) && changed.length === 0;
+  return { upToDate, revision, changed };
+}
+
 /**
  * 读取 Git 工作区状态（只读）。
  * @param {string} root 项目根目录（realpath）
@@ -2894,6 +3052,45 @@ export async function start(context) {
     }
     return { status: 200, body: { available: false, reason: detected.reason || 'not_a_repo' } };
   }
+
+  /**
+   * 获取最新代码（自动识别 Git 或 SVN）：Git 用 pull --ff-only，SVN 用 update --accept theirs-full。
+   * 失败时返回 200 + ok:false 与稳定原因码，便于界面展示命令输出。
+   * @param {string} root 项目根目录
+   * @returns {Promise<object>} 同步结果
+   */
+  async function getVcsSync(root) {
+    const detected = await detectVcs(root);
+    if (detected.vcs === 'svn') {
+      const result = await runSvnSync(root);
+      const combined = clipSyncOutput(`${result.stdout || ''}\n${result.stderr || ''}`);
+      if (!result.ok) {
+        return { available: true, vcs: 'svn', ok: false, reason: result.reason || 'sync_failed', output: combined };
+      }
+      const summary = parseSvnUpdateSummary(result.stdout);
+      return {
+        available: true,
+        vcs: 'svn',
+        ok: true,
+        upToDate: summary.upToDate,
+        revision: summary.revision,
+        changed: summary.changed,
+        output: combined,
+      };
+    }
+    if (detected.vcs === 'git') {
+      const result = await runGitSync(root);
+      const combined = clipSyncOutput(`${result.stdout || ''}\n${result.stderr || ''}`);
+      if (!result.ok) {
+        return { available: true, vcs: 'git', ok: false, reason: result.reason || 'sync_failed', output: combined };
+      }
+      const text = `${result.stdout || ''}\n${result.stderr || ''}`;
+      const upToDate = /already up[ -]to[ -]date/i.test(text);
+      const fastForward = /fast-forward|updating [0-9a-f]+\.\.[0-9a-f]+/i.test(text);
+      return { available: true, vcs: 'git', ok: true, upToDate, fastForward, output: combined };
+    }
+    return { available: false, ok: false, reason: detected.reason || 'not_a_repo' };
+  }
   try {
     const raw = JSON.parse(await readFile(stateFile, 'utf8'));
     if (raw && typeof raw === 'object') {
@@ -2933,7 +3130,7 @@ export async function start(context) {
   let aiWriteChain = Promise.resolve();
 
   const preferencesFile = join(context.dataDir, 'preferences.json');
-  /** @type {{ allowFileWrites: boolean, allowScriptExecution: boolean, allowCustomRoot: boolean, allowExportSave: boolean }} */
+  /** @type {{ allowFileWrites: boolean, allowScriptExecution: boolean, allowCustomRoot: boolean, allowExportSave: boolean, allowVcsSync: boolean }} */
   const preferences = { ...DEFAULT_PREFERENCES };
   try {
     const raw = JSON.parse(await readFile(preferencesFile, 'utf8'));
@@ -2949,7 +3146,7 @@ export async function start(context) {
 
   /**
    * 对本地操作权限开关的公开视图。
-   * @returns {{ allowFileWrites: boolean, allowScriptExecution: boolean, allowCustomRoot: boolean, allowExportSave: boolean }} 权限开关
+   * @returns {{ allowFileWrites: boolean, allowScriptExecution: boolean, allowCustomRoot: boolean, allowExportSave: boolean, allowVcsSync: boolean }} 权限开关
    */
   function publicPreferences() {
     return { ...preferences };
@@ -3686,6 +3883,23 @@ export async function start(context) {
       const end = endRaw !== null && endRaw !== '' && Number.isInteger(Number(endRaw)) ? Number(endRaw) : undefined;
       const result = await getVcsBlame(root, url.searchParams.get('path') ?? '', { start, end });
       sendJson(response, result.status, result.body);
+      return;
+    }
+
+    /* 修改备注：2026-12-27，Mavis，新增「获取最新代码」接口：受 allowVcsSync 权限开关保护，自动识别 Git pull --ff-only / SVN update --accept theirs-full */
+    if (method === 'POST' && pathname === '/api/git/sync') {
+      if (!preferences.allowVcsSync) {
+        sendJson(response, 403, { error: 'vcs_sync_disabled' });
+        return;
+      }
+      const root = await ensureRoot();
+      if (!root) {
+        sendJson(response, 409, { error: 'no_root' });
+        return;
+      }
+      const result = await getVcsSync(root);
+      if (result.ok) callGraphCache.delete(root);
+      sendJson(response, 200, result);
       return;
     }
 

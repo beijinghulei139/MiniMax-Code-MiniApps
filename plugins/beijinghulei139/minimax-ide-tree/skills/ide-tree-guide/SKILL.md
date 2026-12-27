@@ -1,6 +1,6 @@
 ---
 name: ide-tree-guide
-description: 在 MiniMax Code 中使用 MiniMax-ide-tree 轻量代码工作台：浏览项目目录树、搜索代码、查看只读 Git / SVN diff 与提交历史、通过托管 MCP 工具让 Agent 读取目录/搜索/行级代码/Git 或 SVN 状态、让 AI 解释/审查/生成测试/一键加中文注释、按权限编辑保存文件、预览图片/文档/HTML/Markdown、查看文件调用流并点击方框预览文件内容、导出 Markdown 为 PDF/Word，以及运行 BAT/Shell 脚本或 ▶️ 一键运行项目时使用。
+description: 在 MiniMax Code 中使用 MiniMax-ide-tree 轻量代码工作台：浏览项目目录树、搜索代码、查看只读 Git / SVN diff 与提交历史、按权限获取最新代码（Git pull --ff-only / SVN update）、通过托管 MCP 工具让 Agent 读取目录/搜索/行级代码/Git 或 SVN 状态、让 AI 解释/审查/生成测试/一键加中文注释、按权限编辑保存文件、预览图片/文档/HTML/Markdown、查看文件调用流并点击方框预览文件内容、导出 Markdown 为 PDF/Word，以及运行 BAT/Shell 脚本或 ▶️ 一键运行项目时使用。
 ---
 
 # MiniMax-ide-tree 使用指南
@@ -24,6 +24,7 @@ description: 在 MiniMax Code 中使用 MiniMax-ide-tree 轻量代码工作台�
 2. **查看 Git 改动与 AI 审查**
    - 点击左侧「Git 改动」（SVN 工作副本自动显示为「SVN 改动」）查看已修改、已暂存与未跟踪文件，点击文件查看 unified diff；SVN 没有暂存区，未纳入版本控制的文件使用合成 diff；非 Git / SVN 目录会降级提示。
    - 点击左侧「提交历史」（SVN 工作副本为「SVN 提交历史」）查看项目提交列表（底部「加载更多」分页），点击某条提交在主视图查看提交详情与完整 diff；SVN 提交标识为 `r版本号`，没有 40 位 hash；打开文本文件后，文件工具条的「git提交历史」（SVN 为「SVN提交历史」）「逐行追溯」（行级 Blame，SVN 未提交行显示「未提交」）可查看该文件的提交历史与行级作者信息（均只读），点击逐行追溯中的行可跳转到文件对应行。
+   - 在「Git 改动 / SVN 改动」顶部点击「获取最新代码」，确认后自动识别版本控制执行更新：Git 运行 `git pull --ff-only`（本地分叉或未提交冲突会中止且不改文件），SVN 运行 `svn update --accept theirs-full`（冲突自动采用服务器版本）；完成后自动刷新改动列表、目录树、当前视图与提交历史。该操作需先在「权限设置」开启 **允许获取最新代码**，且只提供页面按钮，不提供 MCP 工具。
    - 在文件或 diff 工具条点击「解释」「审查」「生成测试」，或在「AI 面板」中提问；需要宿主插件已授权 `agent: run`。
    - 「一键加注释」只对程序或配置文件显示，由宿主 Agent 为文件添加简洁中文注释，不改动可执行代码，完成后自动展示行级对比。
    - 点击 AI 回复下的「交给 Agent 执行」由宿主 Agent 按建议修改文件，应用会展示修改前后对比。
@@ -72,8 +73,9 @@ description: 在 MiniMax Code 中使用 MiniMax-ide-tree 轻量代码工作台�
 
 ## 权限与安全
 
-- 默认是只读模式，不发起对外网络请求、不上报遥测；四个本地开关都在「权限设置」中，默认关闭：
+- 默认是只读模式，不发起对外网络请求、不上报遥测；五个本地开关都在「权限设置」中，默认关闭：
   - **允许写入项目文件**：只影响编辑保存与 `POST /api/file`。
+  - **允许获取最新代码**：只影响侧栏「获取最新代码」按钮与 `POST /api/git/sync`（关闭时返回 403 `vcs_sync_disabled`）；Git 执行 `git pull --ff-only`，SVN 执行 `svn --non-interactive update --accept theirs-full`，执行前仍会弹出确认框。
   - **允许保存导出文档**：只影响「导出PDF格式」「导出Word格式」与 `POST /api/export-save`（关闭时返回 403 `export_save_disabled`）。
   - **允许运行本地脚本**：只影响「运行BAT」「运行Shell脚本」、▶️ 一键运行与对应运行接口。
   - **允许打开任意目录**：只影响 📁 目录选择器与切换项目根目录。
@@ -88,6 +90,7 @@ description: 在 MiniMax Code 中使用 MiniMax-ide-tree 轻量代码工作台�
 - 每个工具的正常结果放在 MCP `content[0].text` 中，为单行 JSON；失败时返回 `isError: true`，并在 `content[0].text` 中给出 `{ "error": { "code": "...", "message": "..." } }`。
 - 稳定错误码：`no_root`、`invalid_path`、`outside_root`、`not_found`、`not_file`、`not_directory`、`unreadable`、`forbidden`、`git_unavailable`、`svn_unavailable`、`not_a_repo`、`invalid_hash`、`empty_query`、`query_too_long`、`tool_error`。
 - 工作台页面端点 `/api/git/*` 会自动识别 Git 或 SVN（优先 Git，其次 SVN）并返回 `vcs` 字段；托管 MCP 工具按前缀区分（`git_*` 只读 Git，`svn_*` 只读 SVN，不在对应版本控制类型下时返回 `available: false, reason: 'not_a_repo'`）。SVN 提交详情的 version 号支持 `123` 或 `r123`，其余非法值返回 `invalid_hash`。
+- `POST /api/git/sync` 是唯一会修改工作区的页面端点（受 `allowVcsSync` 控制，非只读）：成功返回 `{ available: true, vcs, ok: true, upToDate, fastForward?, revision?, changed?, output }`；失败返回 HTTP 200 与 `{ ok: false, reason, output }`，稳定原因码包括 `sync_no_upstream`、`sync_not_ff`、`sync_dirty`、`sync_auth`、`sync_network`、`sync_locked`、`sync_failed`、`not_a_repo`、`timeout`、`too_large`、`svn_unavailable`、`git_unavailable`；未开启开关返回 403 `vcs_sync_disabled`。该能力不通过 MCP 暴露。
 
 | 工具 | 入参 | 正常返回（JSON摘要） |
 | --- | --- | --- |

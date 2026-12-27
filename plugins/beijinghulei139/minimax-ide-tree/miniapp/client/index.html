@@ -73,6 +73,11 @@
             </div>
             <span class="sidebar-count" id="tree-count" aria-live="polite"></span>
           </div>
+          <!-- 修改备注：2026-12-27，Mavis，侧栏 Git/SVN 改动视图新增「获取最新代码」操作条 -->
+          <div class="vcs-sync-bar" id="vcs-sync-bar" hidden>
+            <button type="button" class="btn btn-small" id="btn-vcs-sync" title="获取最新代码">获取最新代码</button>
+            <span class="vcs-sync-status" id="vcs-sync-status" role="status" aria-live="polite" hidden></span>
+          </div>
           <div class="sidebar-search" id="sidebar-search">
             <input
               type="search"
@@ -142,6 +147,23 @@
         <p class="field-error" id="call-graph-error" role="alert" hidden></p>
       </section>
     </div>
+    <!-- 修改备注：2026-12-27，Mavis，新增「获取最新代码」确认弹窗：显示将执行的命令与结果输出 -->
+    <div class="modal" id="vcs-sync-modal" hidden>
+      <div class="modal-backdrop" id="vcs-sync-backdrop"></div>
+      <section class="modal-card" role="dialog" aria-modal="true" aria-labelledby="vcs-sync-title">
+        <div class="modal-head">
+          <h2 id="vcs-sync-title">获取最新代码</h2>
+          <button type="button" class="btn btn-small" id="vcs-sync-close" aria-label="关闭获取最新代码">关闭</button>
+        </div>
+        <p class="modal-desc" id="vcs-sync-desc"></p>
+        <pre class="vcs-sync-output" id="vcs-sync-output" hidden></pre>
+        <p class="field-error" id="vcs-sync-error" role="alert" hidden></p>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-primary" id="vcs-sync-confirm">确认获取</button>
+          <button type="button" class="btn" id="vcs-sync-cancel">取消</button>
+        </div>
+      </section>
+    </div>
     <div class="modal" id="settings-modal" hidden>
       <div class="modal-backdrop" id="settings-backdrop"></div>
       <section class="modal-card" role="dialog" aria-modal="true" aria-labelledby="settings-title">
@@ -157,6 +179,14 @@
           <span class="setting-text">
             <strong>允许写入项目文件</strong>
             <small>开启后可在编辑器中修改并保存当前项目里的 UTF-8 文本文件。</small>
+          </span>
+        </label>
+        <!-- 修改备注：2026-12-27，Mavis，新增默认关闭的「允许获取最新代码」开关，控制 POST /api/git/sync -->
+        <label class="setting-item" for="pref-vcs-sync">
+          <input type="checkbox" id="pref-vcs-sync" />
+          <span class="setting-text">
+            <strong>允许获取最新代码</strong>
+            <small>开启后可在侧栏「Git 改动 / SVN 改动」点击「获取最新代码」：Git 执行 git pull --ff-only，SVN 执行 svn update（冲突自动采用服务器版本）。</small>
           </span>
         </label>
         <!-- 修改备注：2026-12-24，Mavis，新增默认关闭的「允许保存导出文档」开关，控制 POST /api/export-save -->

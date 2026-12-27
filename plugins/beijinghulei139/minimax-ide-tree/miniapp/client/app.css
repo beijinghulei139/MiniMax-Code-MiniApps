@@ -369,6 +369,25 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
+/* 修改备注：2026-12-27，Mavis，新增侧栏「获取最新代码」操作条与状态提示样式 */
+.vcs-sync-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--mcode-border);
+}
+
+.vcs-sync-status {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--mcode-text-muted);
+  overflow-wrap: anywhere;
+}
+
 .sidebar-search {
   flex: none;
   padding: 8px 10px;
@@ -2093,6 +2112,22 @@ body {
 .modal-desc code {
   font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 12px;
+}
+
+.vcs-sync-output {
+  margin: 0;
+  max-height: 220px;
+  overflow: auto;
+  padding: 10px 12px;
+  border: 1px solid var(--mcode-border);
+  border-radius: 8px;
+  background: var(--mcode-surface-muted);
+  color: var(--mcode-text);
+  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  line-height: 18px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .setting-item {
