@@ -2632,7 +2632,7 @@
     els.gitHistoryError.hidden = true;
     const loading = document.createElement('p');
     loading.className = 'git-history-empty';
-    loading.textContent = mode === 'log' ? '正在读取提交历史…' : '正在读取 Blame…';
+    loading.textContent = mode === 'log' ? '正在读取提交历史…' : '正在读取逐行追溯…';
     els.gitHistoryBody.replaceChildren(loading);
     try {
       const url = mode === 'log'
@@ -2669,7 +2669,7 @@
         els.gitHistoryBody.replaceChildren(view);
         if (body.error) {
           els.gitHistoryError.hidden = false;
-          els.gitHistoryError.textContent = body.error === 'too_large' ? 'Blame 输出内容过大，无法显示。' : '读取 Blame 失败。';
+          els.gitHistoryError.textContent = body.error === 'too_large' ? '逐行追溯输出内容过大，无法显示。' : '读取逐行追溯失败。';
         }
       }
     } catch (error) {
@@ -2691,14 +2691,14 @@
     const logBtn = document.createElement('button');
     logBtn.type = 'button';
     logBtn.className = 'btn';
-    logBtn.textContent = '历史';
+    logBtn.textContent = 'git提交历史';
     logBtn.title = '查看该文件的提交历史（只读）';
     logBtn.addEventListener('click', () => void openFileHistory('log', data));
     const blameBtn = document.createElement('button');
     blameBtn.type = 'button';
     blameBtn.className = 'btn';
-    blameBtn.textContent = 'Blame';
-    blameBtn.title = '查看该文件的行级 Blame（只读）';
+    blameBtn.textContent = '逐行追溯';
+    blameBtn.title = '查看该文件的行级 Blame（逐行追溯，只读）';
     blameBtn.addEventListener('click', () => void openFileHistory('blame', data));
     tools.append(logBtn, blameBtn);
   }

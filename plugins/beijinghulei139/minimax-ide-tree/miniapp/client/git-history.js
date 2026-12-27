@@ -150,13 +150,13 @@
   function buildBlameView(options) {
     const opts = options || {};
     const lines = Array.isArray(opts.lines) ? opts.lines : [];
-    const title = opts.path ? `${opts.path} 的 Blame` : 'Blame';
+    const title = opts.path ? `${opts.path} 的逐行追溯` : '逐行追溯';
     const { root } = buildShell('git-blame', title, opts.onClose);
 
     if (lines.length === 0) {
       const empty = document.createElement('p');
       empty.className = 'git-history-empty';
-      empty.textContent = '没有可显示的 Blame 信息（文件可能尚未提交）。';
+      empty.textContent = '没有可显示的逐行追溯信息（文件可能尚未提交）。';
       root.appendChild(empty);
       return root;
     }
