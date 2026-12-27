@@ -485,6 +485,10 @@ test('MCP endpoint initializes and lists read-only idetree tools', async () => {
       'idetree.outline',
       'idetree.read_lines',
       'idetree.search',
+      'idetree.svn_blame',
+      'idetree.svn_diff',
+      'idetree.svn_log',
+      'idetree.svn_status',
       'idetree.tree',
     ]);
     assert.equal(list.result.tools.every((tool) => tool.inputSchema && tool.inputSchema.type === 'object'), true);

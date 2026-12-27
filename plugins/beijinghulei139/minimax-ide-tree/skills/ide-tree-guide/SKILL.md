@@ -1,6 +1,6 @@
 ---
 name: ide-tree-guide
-description: 在 MiniMax Code 中使用 MiniMax-ide-tree 轻量代码工作台：浏览项目目录树、搜索代码、查看只读 Git diff、通过托管 MCP 工具让 Agent 读取目录/搜索/行级代码/Git 状态、让 AI 解释/审查/生成测试/一键加中文注释、按权限编辑保存文件、预览图片/文档/HTML/Markdown、查看文件调用流并点击方框预览文件内容、导出 Markdown 为 PDF/Word，以及运行 BAT/Shell 脚本或 ▶️ 一键运行项目时使用。
+description: 在 MiniMax Code 中使用 MiniMax-ide-tree 轻量代码工作台：浏览项目目录树、搜索代码、查看只读 Git / SVN diff 与提交历史、通过托管 MCP 工具让 Agent 读取目录/搜索/行级代码/Git 或 SVN 状态、让 AI 解释/审查/生成测试/一键加中文注释、按权限编辑保存文件、预览图片/文档/HTML/Markdown、查看文件调用流并点击方框预览文件内容、导出 Markdown 为 PDF/Word，以及运行 BAT/Shell 脚本或 ▶️ 一键运行项目时使用。
 ---
 
 # MiniMax-ide-tree 使用指南
@@ -22,8 +22,8 @@ description: 在 MiniMax Code 中使用 MiniMax-ide-tree 轻量代码工作台�
    - 图片文件可直接预览；`.html`/`.htm` 文件点击「预览HTML」在沙箱中渲染，点击「返回源码」或「退出预览」回到源码。
 
 2. **查看 Git 改动与 AI 审查**
-   - 点击左侧「Git 改动」查看已修改、已暂存与未跟踪文件，点击文件查看 unified diff；非 Git 仓库会降级提示。
-   - 点击左侧「提交历史」查看项目提交列表（底部「加载更多」分页），点击某条提交在主视图查看提交详情与完整 diff；打开文本文件后，文件工具条的「git提交历史」「逐行追溯」（行级 Blame）可查看该文件的提交历史与行级作者信息（均只读），点击逐行追溯中的行可跳转到文件对应行。
+   - 点击左侧「Git 改动」（SVN 工作副本自动显示为「SVN 改动」）查看已修改、已暂存与未跟踪文件，点击文件查看 unified diff；SVN 没有暂存区，未纳入版本控制的文件使用合成 diff；非 Git / SVN 目录会降级提示。
+   - 点击左侧「提交历史」（SVN 工作副本为「SVN 提交历史」）查看项目提交列表（底部「加载更多」分页），点击某条提交在主视图查看提交详情与完整 diff；SVN 提交标识为 `r版本号`，没有 40 位 hash；打开文本文件后，文件工具条的「git提交历史」（SVN 为「SVN提交历史」）「逐行追溯」（行级 Blame，SVN 未提交行显示「未提交」）可查看该文件的提交历史与行级作者信息（均只读），点击逐行追溯中的行可跳转到文件对应行。
    - 在文件或 diff 工具条点击「解释」「审查」「生成测试」，或在「AI 面板」中提问；需要宿主插件已授权 `agent: run`。
    - 「一键加注释」只对程序或配置文件显示，由宿主 Agent 为文件添加简洁中文注释，不改动可执行代码，完成后自动展示行级对比。
    - 点击 AI 回复下的「交给 Agent 执行」由宿主 Agent 按建议修改文件，应用会展示修改前后对比。
@@ -86,7 +86,8 @@ description: 在 MiniMax Code 中使用 MiniMax-ide-tree 轻量代码工作台�
 - MCP server 名为 `idetree`，端点为 `/mcp/idetree`，全部工具只读；不提供写文件、跑脚本或切换目录的工具。
 - 路径参数一律是相对当前项目根目录的 `/` 分隔路径，禁止 `.` 与 `..`；越界返回 `outside_root`。
 - 每个工具的正常结果放在 MCP `content[0].text` 中，为单行 JSON；失败时返回 `isError: true`，并在 `content[0].text` 中给出 `{ "error": { "code": "...", "message": "..." } }`。
-- 稳定错误码：`no_root`、`invalid_path`、`outside_root`、`not_found`、`not_file`、`not_directory`、`unreadable`、`forbidden`、`git_unavailable`、`not_a_repo`、`invalid_hash`、`empty_query`、`query_too_long`、`tool_error`。
+- 稳定错误码：`no_root`、`invalid_path`、`outside_root`、`not_found`、`not_file`、`not_directory`、`unreadable`、`forbidden`、`git_unavailable`、`svn_unavailable`、`not_a_repo`、`invalid_hash`、`empty_query`、`query_too_long`、`tool_error`。
+- 工作台页面端点 `/api/git/*` 会自动识别 Git 或 SVN（优先 Git，其次 SVN）并返回 `vcs` 字段；托管 MCP 工具按前缀区分（`git_*` 只读 Git，`svn_*` 只读 SVN，不在对应版本控制类型下时返回 `available: false, reason: 'not_a_repo'`）。SVN 提交详情的 version 号支持 `123` 或 `r123`，其余非法值返回 `invalid_hash`。
 
 | 工具 | 入参 | 正常返回（JSON摘要） |
 | --- | --- | --- |
@@ -99,6 +100,10 @@ description: 在 MiniMax Code 中使用 MiniMax-ide-tree 轻量代码工作台�
 | `idetree.git_diff` | `{ path: string, staged?: boolean, untracked?: boolean }` | `{ available, path, staged, untracked, diff, additions, deletions, truncated, binary, tooLarge?, reason? }` |
 | `idetree.git_log` | `{ path?: string, limit?: number, skip?: number }` | `{ available, path, entries: [{ hash, shortHash, author, date, subject }], hasMore, limit, skip, reason? }`；省略 `path` 时读取项目/仓库级提交历史；带 `path` 时普通仓库使用 `--follow`，部分克隆仓库自动退回普通文件历史；`limit` 默认 50、最大 200 |
 | `idetree.git_blame` | `{ path: string, start?: number, end?: number }` | `{ available, path, start, end, lines: [{ line, hash, shortHash, author, date, text }], truncated, error?, reason? }`；单次最多 400 行 |
+| `idetree.svn_status` | `{}` | `{ available, vcs: 'svn', branch: 'r<REV>', revision, files: [{ path, status, xy, staged, unstaged, untracked, props }], truncated, reason? }`；`staged` 恒为 false，无暂存区概念 |
+| `idetree.svn_diff` | `{ path: string, untracked?: boolean }` | `{ available, vcs: 'svn', path, diff, additions, deletions, truncated, binary, tooLarge?, error?, reason? }`；未纳入版本控制的文件传 `untracked: true` 生成合成 diff |
+| `idetree.svn_log` | `{ path?: string, limit?: number, skip?: number }` | `{ available, vcs: 'svn', path, entries: [{ hash: '<REV>', shortHash: 'r<REV>', author, date, subject }], hasMore, limit, skip, reason? }`；`limit` 默认 50、最大 200 |
+| `idetree.svn_blame` | `{ path: string, start?: number, end?: number }` | `{ available, vcs: 'svn', path, start, end, lines: [{ line, hash, shortHash: 'r<REV>' 或 '未提交', author, date, text }], truncated, error?, reason? }`；单次最多 400 行 |
 
 **交给输入框的送审文本格式（M2 使用，现冻结）**：
 

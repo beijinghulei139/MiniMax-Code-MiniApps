@@ -148,8 +148,11 @@
     chkHidden: document.getElementById('chk-hidden'),
     tabFiles: document.getElementById('tab-files'),
     tabGit: document.getElementById('tab-git'),
+    /* 修改备注：2026-12-27，Mavis，侧栏标签文案随识别到的版本控制类型（Git/SVN）动态切换 */
+    tabGitLabel: document.getElementById('tab-git-label'),
     /* 修改备注：2026-12-27，Mavis，新增侧栏「提交历史」标签与文件历史/Blame 弹窗元素引用 */
     tabHistory: document.getElementById('tab-history'),
+    tabHistoryLabel: document.getElementById('tab-history-label'),
     gitHistoryModal: document.getElementById('git-history-modal'),
     gitHistoryBackdrop: document.getElementById('git-history-backdrop'),
     gitHistoryBody: document.getElementById('git-history-body'),
@@ -224,6 +227,8 @@
     showHidden: false,
     uiScale: DEFAULT_UI_SCALE,
     sidebarTab: 'files',
+    /* 修改备注：2026-12-27，Mavis，当前项目识别到的版本控制类型（git / svn），用于侧栏与文案适配 */
+    vcs: 'git',
     tree: new Map(),
     dirLoading: new Set(),
     dirErrors: new Map(),
@@ -1727,6 +1732,7 @@
     /* 修改备注：2026-12-24，Mavis，切换根目录时清空调用流选中的方框与内容预览，仅保留面板开合状态 */
     state.callFlow = { ...CALL_FLOW_EMPTY(), open: state.callFlow.open };
     state.sidebarTab = 'files';
+    state.vcs = 'git';
     state.viewMode = 'file';
     state.htmlPreviewPath = null;
     /* 修改备注：2026-12-24，Mavis，切换项目根目录时退出 Markdown 渲染预览 */
@@ -1783,8 +1789,9 @@
     renderViewer();
     updateAiContextLabel();
     if (state.root) {
+      /* 修改备注：2026-12-27，Mavis，先读取版本控制类型再加载目录与文件，确保工具条与标签文案为 Git/SVN 对应名称 */
+      await loadGitStatus();
       await refreshTree();
-      void loadGitStatus();
       await loadAiState();
     }
   }
@@ -1976,12 +1983,26 @@
   // ---------- 侧栏标签与 Git 改动 ----------
 
   const GIT_REASON_TEXT = {
-    not_a_repo: '当前目录不在 Git 仓库中，或尚未初始化仓库。',
+    /* 修改备注：2026-12-27，Mavis，版本控制原因文案补充 SVN 与自动识别后的综合提示 */
+    not_a_repo: '当前目录不在 Git 或 SVN 版本控制中，或尚未初始化仓库。',
     git_unavailable: '未检测到 git 命令，无法显示 Git 改动。',
-    too_large: 'Git 输出内容过大，无法显示。',
-    timeout: 'Git 命令执行超时。',
+    svn_unavailable: '未检测到 svn 命令，无法显示 SVN 改动。',
+    vcs_unavailable: '未检测到 git 或 svn 命令，无法显示版本控制信息。',
+    too_large: '版本控制输出内容过大，无法显示。',
+    timeout: '版本控制命令执行超时。',
     git_failed: '读取 Git 状态失败。',
+    svn_failed: '读取 SVN 信息失败。',
   };
+
+  /** 当前识别到的版本控制类型（'git' | 'svn'）。 */
+  function currentVcs() {
+    return state.vcs === 'svn' ? 'svn' : 'git';
+  }
+
+  /** 当前版本控制类型的展示名称。 */
+  function vcsDisplayName() {
+    return currentVcs() === 'svn' ? 'SVN' : 'Git';
+  }
 
   const GIT_STATUS_LABELS = {
     modified: '修改',
@@ -2024,6 +2045,12 @@
       els.tabHistory.setAttribute('aria-selected', String(historyActive));
       els.tabHistory.disabled = !state.root;
     }
+    /* 修改备注：2026-12-27，Mavis，按识别到的 Git/SVN 自动切换侧栏标签文案与提示 */
+    const svnMode = currentVcs() === 'svn';
+    if (els.tabGitLabel) els.tabGitLabel.textContent = svnMode ? 'SVN 改动' : 'Git 改动';
+    if (els.tabGit) els.tabGit.title = svnMode ? 'SVN 改动（只读）' : 'Git 改动（只读）';
+    if (els.tabHistoryLabel) els.tabHistoryLabel.textContent = svnMode ? 'SVN 提交历史' : '提交历史';
+    if (els.tabHistory) els.tabHistory.title = svnMode ? 'SVN 提交历史（只读）' : '提交历史（只读）';
     if (els.sidebarSearch) els.sidebarSearch.hidden = gitActive || historyActive;
     if (els.gitBadge) {
       const git = state.git;
@@ -2068,6 +2095,8 @@
       const data = await api('/api/git/status');
       if (seq !== state.git.seq) return;
       const available = data.available !== false;
+      /* 修改备注：2026-12-27，Mavis，记录后端自动识别到的版本控制类型（git / svn） */
+      if (available && (data.vcs === 'svn' || data.vcs === 'git')) state.vcs = data.vcs;
       state.git = {
         ...state.git,
         status: 'ready',
@@ -2112,7 +2141,10 @@
     pathEl.title = entry.path;
     body.appendChild(pathEl);
     const metaParts = [GIT_STATUS_LABELS[entry.status] || '修改'];
-    if (entry.untracked) metaParts.push('未暂存');
+    if (currentVcs() === 'svn') {
+      /* SVN 没有暂存区概念，仅标注未纳入版本控制的文件 */
+      if (entry.untracked) metaParts.push('未纳入版本控制');
+    } else if (entry.untracked) metaParts.push('未暂存');
     else {
       if (entry.staged) metaParts.push('已暂存');
       if (entry.unstaged) metaParts.push('未暂存');
@@ -2138,13 +2170,15 @@
    * 渲染侧栏 Git 改动列表（空状态、非仓库与错误降级）。
    */
   function renderGitList() {
+    const vcsName = vcsDisplayName();
+    const svnMode = currentVcs() === 'svn';
     els.tree.setAttribute('role', 'list');
-    els.tree.setAttribute('aria-label', 'Git 改动');
+    els.tree.setAttribute('aria-label', `${vcsName} 改动`);
     const git = state.git;
     const fragment = document.createDocumentFragment();
 
     if (git.status === 'idle' || git.status === 'loading') {
-      fragment.appendChild(buildAuxRow({ kind: 'loading', text: '正在读取 Git 改动…', depth: 0 }));
+      fragment.appendChild(buildAuxRow({ kind: 'loading', text: `正在读取 ${vcsName} 改动…`, depth: 0 }));
       els.tree.replaceChildren(fragment);
       els.treeCount.textContent = '';
       return;
@@ -2167,7 +2201,7 @@
     }
 
     if (git.available === false) {
-      const reason = GIT_REASON_TEXT[git.reason] || '当前目录无法读取 Git 改动。';
+      const reason = GIT_REASON_TEXT[git.reason] || `当前目录无法读取 ${vcsName} 改动。`;
       fragment.appendChild(buildAuxRow({ kind: 'note', text: reason, depth: 0 }));
       els.tree.replaceChildren(fragment);
       els.treeCount.textContent = '';
@@ -2175,7 +2209,7 @@
     }
 
     if (git.files.length === 0) {
-      const branchText = git.branch ? `当前分支：${git.branch}` : '';
+      const branchText = git.branch ? (svnMode ? `当前版本：${git.branch}` : `当前分支：${git.branch}`) : '';
       fragment.appendChild(
         buildAuxRow({ kind: 'note', text: branchText ? `${branchText}，工作区干净。` : '工作区干净，没有未提交的改动。', depth: 0 }),
       );
@@ -2187,7 +2221,7 @@
     fragment.appendChild(
       buildAuxRow({
         kind: 'note',
-        text: `分支：${git.branch || '（未知）'}${git.truncated ? ' · 仅显示前 1000 项' : ''}`,
+        text: `${svnMode ? 'SVN 版本' : '分支'}：${git.branch || '（未知）'}${git.truncated ? ' · 仅显示前 1000 项' : ''}`,
         depth: 0,
       }),
     );
@@ -2219,6 +2253,7 @@
       const data = await api('/api/git/log?limit=50');
       if (seq !== state.history.seq) return;
       const available = data.available !== false;
+      if (available && (data.vcs === 'svn' || data.vcs === 'git')) state.vcs = data.vcs;
       state.history = {
         ...state.history,
         status: 'ready',
@@ -2493,10 +2528,12 @@
     });
     tools.appendChild(backBtn);
     if (commit.status === 'ready' && data && data.hash) {
+      const commitSvn = data.vcs === 'svn' || currentVcs() === 'svn';
       const copyBtn = document.createElement('button');
       copyBtn.type = 'button';
       copyBtn.className = 'btn';
-      copyBtn.textContent = '复制完整 Hash';
+      /* 修改备注：2026-12-27，Mavis，SVN 提交的标识是版本号，按钮文案相应改为「复制版本号」 */
+      copyBtn.textContent = commitSvn ? '复制版本号' : '复制完整 Hash';
       copyBtn.title = data.hash;
       copyBtn.addEventListener('click', () => {
         if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
@@ -2677,7 +2714,7 @@
       els.gitHistoryBody.replaceChildren();
       els.gitHistoryError.hidden = false;
       const reasonText = error && error.code && GIT_REASON_TEXT[error.code];
-      els.gitHistoryError.textContent = reasonText || `无法读取 Git 信息：${describeError(error)}`;
+      els.gitHistoryError.textContent = reasonText || `无法读取版本控制信息：${describeError(error)}`;
     }
   }
 
@@ -2688,11 +2725,13 @@
    */
   function appendGitHistoryButtons(tools, data) {
     if (!window.MinimaxGitHistory || !data || data.binary) return;
+    const svnMode = currentVcs() === 'svn';
     const logBtn = document.createElement('button');
     logBtn.type = 'button';
     logBtn.className = 'btn';
-    logBtn.textContent = 'git提交历史';
-    logBtn.title = '查看该文件的提交历史（只读）';
+    /* 修改备注：2026-12-27，Mavis，按钮文案按 Git/SVN 项目动态显示 */
+    logBtn.textContent = svnMode ? 'SVN提交历史' : 'git提交历史';
+    logBtn.title = svnMode ? '查看该文件的 SVN 提交历史（只读）' : '查看该文件的 Git 提交历史（只读）';
     logBtn.addEventListener('click', () => void openFileHistory('log', data));
     const blameBtn = document.createElement('button');
     blameBtn.type = 'button';
@@ -5421,7 +5460,7 @@
         buildStateView({
           icon: 'emptyFile',
           title: '选择一个文件',
-          text: '在左侧目录树中点击文件名，这里会显示它的内容；UTF-8 文本文件可在顶部「权限设置」开启「允许写入项目文件」后编辑，也可在「Git 改动」中查看未提交的差异。',
+          text: '在左侧目录树中点击文件名，这里会显示它的内容；UTF-8 文本文件可在顶部「权限设置」开启「允许写入项目文件」后编辑，也可在「Git 改动 / SVN 改动」中查看未提交的差异。',
         }),
       );
       return;
@@ -5908,6 +5947,8 @@
         newLine += 1;
         continue;
       }
+      /* 修改备注：2026-12-27，Mavis，遇到非差异行（如 SVN 的 Index/属性变更段）结束当前 hunk，避免把属性行误判为增删 */
+      inHunk = false;
       entries.push({ type: 'meta', text: line, oldLine: null, newLine: null });
     }
     while (entries.length > 0 && entries[entries.length - 1].type === 'meta' && entries[entries.length - 1].text === '') {
@@ -6089,7 +6130,8 @@
     }
     const tag = document.createElement('span');
     tag.className = 'tag';
-    tag.textContent = diff.untracked ? '未跟踪' : diff.staged ? '暂存区改动' : 'Git 改动';
+    /* 修改备注：2026-12-27，Mavis，差异标签按识别到的 Git/SVN 动态显示 */
+    tag.textContent = diff.untracked ? '未跟踪' : diff.staged ? '暂存区改动' : `${vcsDisplayName()} 改动`;
     meta.appendChild(tag);
     head.appendChild(meta);
     article.appendChild(head);
@@ -6098,7 +6140,7 @@
       const note = document.createElement('p');
       note.className = 'notice';
       note.setAttribute('role', 'status');
-      note.textContent = '正在读取 Git 差异…';
+      note.textContent = '正在读取差异…';
       article.appendChild(note);
       viewer.appendChild(article);
       return;
@@ -6108,8 +6150,8 @@
       note.className = 'notice notice-error';
       note.setAttribute('role', 'alert');
       note.textContent = diff.reason
-        ? GIT_REASON_TEXT[diff.reason] || '无法读取 Git 差异。'
-        : diff.error || '无法读取 Git 差异。';
+        ? GIT_REASON_TEXT[diff.reason] || '无法读取差异。'
+        : diff.error || '无法读取差异。';
       article.appendChild(note);
       viewer.appendChild(article);
       return;
@@ -6118,7 +6160,7 @@
     const tools = document.createElement('div');
     tools.className = 'file-tools';
     tools.setAttribute('role', 'toolbar');
-    tools.setAttribute('aria-label', 'Git 改动操作');
+    tools.setAttribute('aria-label', `${vcsDisplayName()} 改动操作`);
     appendAiPresetButtons(
       tools,
       [
@@ -6127,7 +6169,7 @@
         { action: 'tests', label: '生成测试' },
       ],
       'AI',
-      (spec) => `让 AI ${spec.label}当前文件的 Git 改动`,
+      (spec) => `让 AI ${spec.label}当前文件的 ${vcsDisplayName()} 改动`,
     );
     if (diff.entry && diff.entry.staged && diff.entry.unstaged) {
       const modes = document.createElement('span');
@@ -6158,7 +6200,7 @@
       const note = document.createElement('p');
       note.className = 'notice notice-error';
       note.setAttribute('role', 'alert');
-      note.textContent = '读取 Git 差异失败，请重试。';
+      note.textContent = '读取差异失败，请重试。';
       article.appendChild(note);
     } else if (data && data.binary) {
       const note = document.createElement('p');
@@ -6181,7 +6223,7 @@
       wrap.className = 'diff-wrap';
       wrap.tabIndex = 0;
       wrap.setAttribute('role', 'region');
-      wrap.setAttribute('aria-label', `${diff.path} 的 Git 差异`);
+      wrap.setAttribute('aria-label', `${diff.path} 的 ${vcsDisplayName()} 差异`);
       renderDiffEntries(wrap, parseUnifiedDiff(data.diff));
       article.appendChild(wrap);
     } else {
@@ -6523,10 +6565,11 @@
     }
     if (state.viewMode === 'diff' && state.diff && state.diff.path) {
       const diff = state.diff;
-      let text = `${diff.path} · Git 改动`;
+      const vcsName = vcsDisplayName();
+      let text = `${diff.path} · ${vcsName} 改动`;
       if (diff.status === 'loading') text = `${diff.path} · 读取差异中…`;
       else if (diff.status === 'ready' && diff.data) {
-        text = `${diff.path} · ${diff.untracked ? '未跟踪' : diff.staged ? '暂存区' : 'Git 改动'}（+${
+        text = `${diff.path} · ${diff.untracked ? '未跟踪' : diff.staged ? '暂存区' : `${vcsName} 改动`}（+${
           diff.data.additions || 0
         } −${diff.data.deletions || 0}）`;
       }
@@ -6917,7 +6960,7 @@
       const range = ctx.start === ctx.end ? `第 ${ctx.start} 行` : `第 ${ctx.start}–${ctx.end} 行`;
       return `${label} ${ctx.path} ${range}`;
     }
-    if (ctx.kind === 'diff') return `${label} ${ctx.path} 的 Git 改动`;
+    if (ctx.kind === 'diff') return `${label} ${ctx.path} 的 ${vcsDisplayName()} 改动`;
     if (ctx.kind === 'compare') return `${label} ${ctx.path} 的修改对比`;
     return `${label} ${ctx.path}`;
   }
@@ -7803,7 +7846,7 @@
         ? ctx.kind === 'selection'
           ? `${ctx.path}:L${ctx.start}-L${ctx.end}`
           : ctx.kind === 'diff'
-            ? `${ctx.path} · Git 改动`
+            ? `${ctx.path} · ${vcsDisplayName()} 改动`
             : ctx.kind === 'compare'
               ? `${ctx.path} · 修改对比`
               : ctx.path

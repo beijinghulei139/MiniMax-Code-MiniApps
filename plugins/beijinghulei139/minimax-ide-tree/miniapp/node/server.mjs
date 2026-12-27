@@ -15,6 +15,8 @@ import { listProjectFiles, SEARCH_IGNORED_DIRS } from './file-index.mjs';
 import { parseDocx } from './document-preview.mjs';
 /* 修改备注：2026-12-27，Mavis，新增只读 Git 提交历史、提交详情与行级 Blame 模块 */
 import { createGitHistory } from './git-history.mjs';
+/* 修改备注：2026-12-27，Mavis，新增只读 SVN 支持（状态、差异、提交历史、提交详情与行级 Blame） */
+import { createSvnVcs, parseInfoXml } from './svn.mjs';
 
 const execFileAsync = promisify(execFile);
 
@@ -229,6 +231,55 @@ const MCP_TOOLS = Object.freeze([
     /* 修改备注：2026-12-27，Mavis，新增只读行级 Blame 工具 */
     name: 'idetree.git_blame',
     description: '读取当前项目内某个文件指定行范围的行级 Blame（只读，单次最多 400 行）。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        path: { type: 'string', description: '相对项目根目录的文件路径' },
+        start: { type: 'integer', minimum: 1, description: '起始行（1-based，含）' },
+        end: { type: 'integer', minimum: 1, description: '结束行（含）' },
+      },
+      required: ['path'],
+      additionalProperties: false,
+    },
+  },
+  {
+    /* 修改备注：2026-12-27，Mavis，新增只读 SVN 状态工具 */
+    name: 'idetree.svn_status',
+    description: '读取当前 SVN 工作副本的只读修改状态（修改、新增、删除、未纳入版本控制、冲突等文件）。',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+  },
+  {
+    /* 修改备注：2026-12-27，Mavis，新增只读 SVN 差异工具 */
+    name: 'idetree.svn_diff',
+    description: '读取当前 SVN 工作副本内某个文件的只读 unified diff；未纳入版本控制的文件可传 untracked 生成合成 diff。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        path: { type: 'string', description: '相对项目根目录的文件路径' },
+        untracked: { type: 'boolean', description: '是否为未纳入版本控制的文件生成合成 diff' },
+      },
+      required: ['path'],
+      additionalProperties: false,
+    },
+  },
+  {
+    /* 修改备注：2026-12-27，Mavis，新增只读 SVN 提交历史工具 */
+    name: 'idetree.svn_log',
+    description: '读取当前 SVN 项目（或指定文件）的只读提交历史，最多 200 条，可用 skip 分页。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        path: { type: 'string', description: '可选：只查看某个文件的提交历史（相对项目根目录）' },
+        limit: { type: 'integer', minimum: 1, maximum: 200, description: '返回条数上限，默认 50' },
+        skip: { type: 'integer', minimum: 0, description: '跳过前面多少条，用于分页' },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    /* 修改备注：2026-12-27，Mavis，新增只读 SVN 行级 Blame 工具 */
+    name: 'idetree.svn_blame',
+    description: '读取当前 SVN 工作副本内某个文件指定行范围的行级 Blame（只读，单次最多 400 行）。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -2166,6 +2217,72 @@ function stripRepoPrefix(prefix, repoPath) {
   return null;
 }
 
+// ---------- 只读 SVN 视图 ----------
+
+/**
+ * 把 svn 命令失败原因归类为稳定的错误码。
+ * @param {object} error 错误对象
+ * @returns {string} 原因码
+ */
+function svnFailureReason(error) {
+  if (!error) return 'svn_failed';
+  const code = error.code;
+  if (code === 'ENOENT') return 'svn_unavailable';
+  if (code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') return 'too_large';
+  if (error.killed) return 'timeout';
+  const stderr = String(error.stderr || '');
+  if (/E155007|is not a working copy|not a working copy/i.test(stderr)) return 'not_a_repo';
+  return 'svn_failed';
+}
+
+/**
+ * 在项目根目录内执行只读 svn 命令（不经过 shell，强制 --non-interactive）。
+ * @param {string} root 项目根目录
+ * @param {string[]} args svn 参数
+ * @returns {Promise<{ ok: boolean, stdout?: string, stderr?: string, reason?: string }>} 执行结果
+ */
+async function runSvn(root, args) {
+  try {
+    const result = await execFileAsync('svn', ['--non-interactive', ...args], {
+      cwd: root,
+      encoding: 'utf8',
+      maxBuffer: MAX_GIT_OUTPUT_BYTES,
+      timeout: 10000,
+      windowsHide: true,
+    });
+    return { ok: true, stdout: String(result.stdout || ''), stderr: String(result.stderr || '') };
+  } catch (error) {
+    return { ok: false, reason: svnFailureReason(error), stderr: String((error && error.stderr) || '') };
+  }
+}
+
+/**
+ * 检查根目录是否位于一个 SVN 工作副本中，并解析仓库内路径前缀。
+ * @param {string} root 项目根目录（realpath）
+ * @returns {Promise<{ ok: boolean, reason?: string, info?: object, prefix?: string }>} 检查结果
+ */
+async function checkSvnRepo(root) {
+  const result = await runSvn(root, ['info', '--xml', '.']);
+  if (!result.ok) return { ok: false, reason: result.reason };
+  const info = parseInfoXml(result.stdout);
+  if (!info || !info.url) return { ok: false, reason: 'not_a_repo' };
+  return { ok: true, info, prefix: info.prefix };
+}
+
+/**
+ * 为 SVN 行级 Blame 读取本地工作副本文本文件的各行内容。
+ * @param {string} root 项目根目录（realpath）
+ * @param {string} relPath 相对路径
+ * @returns {Promise<string[] | null>} 行数组；无法读取或为二进制时返回 null
+ */
+async function readVcsTextLines(root, relPath) {
+  const info = await readFileInfo(root, relPath);
+  if (info.status !== 200 || info.body.binary) return null;
+  const lines = String(info.body.content || '').split('\n');
+  if (lines.length > 0 && lines[lines.length - 1] === '') lines.pop();
+  return lines.map((line) => (line.endsWith('\r') ? line.slice(0, -1) : line));
+}
+
 /**
  * 读取 Git 工作区状态（只读）。
  * @param {string} root 项目根目录（realpath）
@@ -2644,6 +2761,139 @@ export async function start(context) {
   const callGraphCache = new Map();
   /** 只读 Git 历史查询：复用本文件既有的 runGit / checkGitRepo / normalizeRel / stripRepoPrefix。 */
   const gitHistory = createGitHistory({ runGit, checkGitRepo, normalizeRel, stripRepoPrefix });
+  /** 只读 SVN 查询：复用只读 svn 执行、路径校验与未跟踪文件合成 diff。 */
+  const svnVcs = createSvnVcs({
+    runSvn,
+    checkSvnRepo,
+    normalizeRel,
+    synthesizeUntrackedDiff,
+    readTextLines: readVcsTextLines,
+  });
+
+  /**
+   * 识别项目根目录的版本控制类型（优先 Git，其次 SVN）。
+   * @param {string} root 项目根目录（realpath）
+   * @returns {Promise<{ vcs: 'git' | 'svn' | null, repo?: object, reason?: string }>} 识别结果
+   */
+  async function detectVcs(root) {
+    const git = await checkGitRepo(root);
+    if (git.ok) return { vcs: 'git', repo: git };
+    const svn = await checkSvnRepo(root);
+    if (svn.ok) return { vcs: 'svn', repo: svn };
+    const gitReason = git.reason || 'not_a_repo';
+    const svnReason = svn.reason || 'not_a_repo';
+    let reason = 'not_a_repo';
+    if (gitReason === 'git_unavailable' && svnReason === 'svn_unavailable') reason = 'vcs_unavailable';
+    else if (svnReason !== 'not_a_repo' && svnReason !== 'svn_unavailable') reason = svnReason;
+    else if (gitReason !== 'not_a_repo' && gitReason !== 'git_unavailable') reason = gitReason;
+    return { vcs: null, reason };
+  }
+
+  /**
+   * 读取当前项目状态（自动识别 Git 或 SVN）。
+   * @param {string} root 项目根目录
+   * @returns {Promise<object>} 状态响应体
+   */
+  async function getVcsStatus(root) {
+    const detected = await detectVcs(root);
+    if (detected.vcs === 'svn') {
+      const result = await svnVcs.getStatus(root);
+      return result.body;
+    }
+    if (detected.vcs === 'git') {
+      const body = await getGitStatus(root);
+      return body.available ? { ...body, vcs: 'git' } : body;
+    }
+    return { available: false, reason: detected.reason || 'not_a_repo' };
+  }
+
+  /**
+   * 读取当前项目单个文件的差异（自动识别 Git 或 SVN）。
+   * @param {string} root 项目根目录
+   * @param {unknown} rawPath 相对路径
+   * @param {{ staged?: boolean, untracked?: boolean }} [options] 选项
+   * @returns {Promise<{ status: number, body: object }>} 响应
+   */
+  async function getVcsDiff(root, rawPath, options) {
+    const parts = normalizeRel(typeof rawPath === 'string' ? rawPath : '');
+    if (parts === null || parts.length === 0 || parts[0].startsWith(':')) {
+      return { status: 400, body: { error: 'invalid_path' } };
+    }
+    const detected = await detectVcs(root);
+    if (detected.vcs === 'svn') {
+      return svnVcs.getDiff(root, rawPath, options);
+    }
+    if (detected.vcs === 'git') {
+      const result = await getGitDiff(root, rawPath, options);
+      if (result.status === 200 && result.body && typeof result.body === 'object' && result.body.available !== false) {
+        return { status: result.status, body: { ...result.body, vcs: 'git' } };
+      }
+      return result;
+    }
+    return { status: 200, body: { available: false, reason: detected.reason || 'not_a_repo' } };
+  }
+
+  /**
+   * 读取当前项目的提交历史（自动识别 Git 或 SVN）。
+   * @param {string} root 项目根目录
+   * @param {{ path?: string, limit?: number, skip?: number }} [options] 选项
+   * @returns {Promise<{ status: number, body: object }>} 响应
+   */
+  async function getVcsLog(root, options) {
+    const detected = await detectVcs(root);
+    if (detected.vcs === 'svn') return svnVcs.getLog(root, options);
+    if (detected.vcs === 'git') {
+      const result = await gitHistory.getLog(root, options);
+      if (result.status === 200 && result.body && typeof result.body === 'object' && result.body.available !== false) {
+        return { status: result.status, body: { ...result.body, vcs: 'git' } };
+      }
+      return result;
+    }
+    return { status: 200, body: { available: false, reason: detected.reason || 'not_a_repo' } };
+  }
+
+  /**
+   * 读取单条提交详情（自动识别 Git 或 SVN）。
+   * @param {string} root 项目根目录
+   * @param {string} rawHash 提交 hash 或 SVN 版本号
+   * @returns {Promise<{ status: number, body: object }>} 响应
+   */
+  async function getVcsCommit(root, rawHash) {
+    const detected = await detectVcs(root);
+    if (detected.vcs === 'svn') return svnVcs.getCommit(root, rawHash);
+    if (detected.vcs === 'git') {
+      const result = await gitHistory.getCommit(root, rawHash);
+      if (result.status === 200 && result.body && typeof result.body === 'object' && result.body.available !== false) {
+        return { status: result.status, body: { ...result.body, vcs: 'git' } };
+      }
+      return result;
+    }
+    return { status: 200, body: { available: false, reason: detected.reason || 'not_a_repo' } };
+  }
+
+  /**
+   * 读取单个文件的行级 Blame（自动识别 Git 或 SVN）。
+   * @param {string} root 项目根目录
+   * @param {unknown} rawPath 相对路径
+   * @param {{ start?: number, end?: number }} [options] 选项
+   * @returns {Promise<{ status: number, body: object }>} 响应
+   */
+  async function getVcsBlame(root, rawPath, options) {
+    const parts = normalizeRel(typeof rawPath === 'string' ? rawPath : '');
+    if (parts === null || parts.length === 0 || parts[0].startsWith(':')) {
+      return { status: 403, body: { error: 'outside_root' } };
+    }
+    const detected = await detectVcs(root);
+    if (detected.vcs === 'svn') return svnVcs.getBlame(root, rawPath, options);
+    if (detected.vcs === 'git') {
+      const result = await gitHistory.getBlame(root, rawPath, options);
+      if (result.status === 200 && result.body && typeof result.body === 'object' && result.body.available !== false) {
+        return { status: result.status, body: { ...result.body, vcs: 'git' } };
+      }
+      return result;
+    }
+    return { status: 200, body: { available: false, reason: detected.reason || 'not_a_repo' } };
+  }
   try {
     const raw = JSON.parse(await readFile(stateFile, 'utf8'));
     if (raw && typeof raw === 'object') {
@@ -3373,7 +3623,7 @@ export async function start(context) {
         sendJson(response, 409, { error: 'no_root' });
         return;
       }
-      const result = await getGitStatus(root);
+      const result = await getVcsStatus(root);
       sendJson(response, 200, result);
       return;
     }
@@ -3387,7 +3637,7 @@ export async function start(context) {
       const filePath = url.searchParams.get('path') ?? '';
       const staged = url.searchParams.get('staged') === '1';
       const untracked = url.searchParams.get('untracked') === '1';
-      const result = await getGitDiff(root, filePath, { staged, untracked });
+      const result = await getVcsDiff(root, filePath, { staged, untracked });
       sendJson(response, result.status, result.body);
       return;
     }
@@ -3404,7 +3654,7 @@ export async function start(context) {
       const limit = limitRaw !== null && limitRaw !== '' && Number.isInteger(Number(limitRaw)) ? Number(limitRaw) : undefined;
       const skip = skipRaw !== null && skipRaw !== '' && Number.isInteger(Number(skipRaw)) ? Number(skipRaw) : undefined;
       const filePath = url.searchParams.get('path');
-      const result = await gitHistory.getLog(root, {
+      const result = await getVcsLog(root, {
         path: filePath ? filePath : undefined,
         limit,
         skip,
@@ -3419,7 +3669,7 @@ export async function start(context) {
         sendJson(response, 409, { error: 'no_root' });
         return;
       }
-      const result = await gitHistory.getCommit(root, url.searchParams.get('hash') ?? '');
+      const result = await getVcsCommit(root, url.searchParams.get('hash') ?? '');
       sendJson(response, result.status, result.body);
       return;
     }
@@ -3434,7 +3684,7 @@ export async function start(context) {
       const endRaw = url.searchParams.get('end');
       const start = startRaw !== null && startRaw !== '' && Number.isInteger(Number(startRaw)) ? Number(startRaw) : undefined;
       const end = endRaw !== null && endRaw !== '' && Number.isInteger(Number(endRaw)) ? Number(endRaw) : undefined;
-      const result = await gitHistory.getBlame(root, url.searchParams.get('path') ?? '', { start, end });
+      const result = await getVcsBlame(root, url.searchParams.get('path') ?? '', { start, end });
       sendJson(response, result.status, result.body);
       return;
     }
@@ -3591,6 +3841,44 @@ export async function start(context) {
         end: Number.isInteger(args.end) ? args.end : undefined,
       });
       if (result.status !== 200) mcpFail(result.body.error || 'tool_error', 'cannot read git blame');
+      return result.body;
+    }
+
+    /* 修改备注：2026-12-27，Mavis，新增只读 SVN 状态/差异/历史/Blame 工具分支 */
+    if (name === 'idetree.svn_status') {
+      const root = await mcpRequireRoot();
+      const result = await svnVcs.getStatus(root);
+      return result.body;
+    }
+
+    if (name === 'idetree.svn_diff') {
+      const root = await mcpRequireRoot();
+      const parts = normalizeRel(typeof args.path === 'string' ? args.path : '');
+      if (parts === null || parts.length === 0) mcpFail('invalid_path', 'invalid file path');
+      const result = await svnVcs.getDiff(root, parts.join('/'), { untracked: args.untracked === true });
+      if (result.status !== 200) mcpFail(result.body.error || 'tool_error', 'cannot read svn diff');
+      return result.body;
+    }
+
+    if (name === 'idetree.svn_log') {
+      const root = await mcpRequireRoot();
+      const path = typeof args.path === 'string' && args.path.trim() !== '' ? args.path : undefined;
+      const result = await svnVcs.getLog(root, {
+        path,
+        limit: Number.isInteger(args.limit) ? args.limit : undefined,
+        skip: Number.isInteger(args.skip) ? args.skip : undefined,
+      });
+      if (result.status !== 200) mcpFail(result.body.error || 'tool_error', 'cannot read svn log');
+      return result.body;
+    }
+
+    if (name === 'idetree.svn_blame') {
+      const root = await mcpRequireRoot();
+      const result = await svnVcs.getBlame(root, typeof args.path === 'string' ? args.path : '', {
+        start: Number.isInteger(args.start) ? args.start : undefined,
+        end: Number.isInteger(args.end) ? args.end : undefined,
+      });
+      if (result.status !== 200) mcpFail(result.body.error || 'tool_error', 'cannot read svn blame');
       return result.body;
     }
 
