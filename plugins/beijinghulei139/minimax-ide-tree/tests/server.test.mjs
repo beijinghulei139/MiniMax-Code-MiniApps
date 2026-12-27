@@ -477,7 +477,9 @@ test('MCP endpoint initializes and lists read-only idetree tools', async () => {
     const names = list.result.tools.map((tool) => tool.name).sort();
     assert.deepEqual(names, [
       'idetree.call_graph',
+      'idetree.git_blame',
       'idetree.git_diff',
+      'idetree.git_log',
       'idetree.git_status',
       'idetree.imports',
       'idetree.outline',
@@ -1078,6 +1080,118 @@ test('files route lists project files and honours hidden flag', async () => {
 
     const hidden = await (await fetch(`${base}/api/files?hidden=1`)).json();
     assert.deepEqual(hidden.files.map((f) => f.path), ['.env', 'src/app.js']);
+  } finally {
+    await lifecycle.dispose();
+    controller.abort();
+    await rm(baseDir, { recursive: true, force: true });
+  }
+});
+
+test('git history routes and MCP tools expose read-only log, commit detail and blame', async () => {
+  const baseDir = await mkdtemp(join(tmpdir(), 'minimax-ide-tree-git-history-test-'));
+  const workspaceDir = join(baseDir, 'workspace');
+  const dataDir = join(baseDir, 'data');
+  await mkdir(dataDir, { recursive: true });
+  await mkdir(workspaceDir, { recursive: true });
+  await writeFile(join(workspaceDir, 'app.js'), 'const a = 1;\nconst b = 2;\n', 'utf8');
+
+  const gitEnv = (name, email, date) => ({
+    ...process.env,
+    GIT_AUTHOR_NAME: name,
+    GIT_AUTHOR_EMAIL: email,
+    GIT_COMMITTER_NAME: name,
+    GIT_COMMITTER_EMAIL: email,
+    GIT_AUTHOR_DATE: date,
+    GIT_COMMITTER_DATE: date,
+  });
+  const git = (args, env) => execFileAsync('git', ['-C', workspaceDir, ...args], { env });
+  await git(['init', '-q']);
+  await git(['config', 'user.email', 'test@example.com']);
+  await git(['config', 'user.name', 'Test']);
+  await git(['add', 'app.js']);
+  await git(['commit', '-q', '-m', 'feat: add app'], gitEnv('Alice', 'alice@example.com', '2026-12-01T10:00:00+08:00'));
+  await writeFile(join(workspaceDir, 'app.js'), 'const a = 1;\nconst b = 3;\n', 'utf8');
+  await git(['commit', '-q', '-am', 'fix: tweak b'], gitEnv('Bob', 'bob@example.com', '2026-12-02T10:00:00+08:00'));
+
+  const port = await freePort();
+  const controller = new AbortController();
+  const context = {
+    pluginId: 'minimax-ide-tree',
+    pluginRoot: packageRoot,
+    dataDir,
+    listen: { host: '127.0.0.1', port },
+    signal: controller.signal,
+    session: {
+      async get(sessionId) {
+        if (sessionId === 'session-1') return { sessionId, workspaceDir, isDefaultWorkspace: false };
+        const error = new Error('session_not_found');
+        error.code = 'SESSION_NOT_FOUND';
+        throw error;
+      },
+    },
+    logger: { debug() {}, info() {}, warn() {}, error() {} },
+  };
+  const lifecycle = await start(context);
+  const base = `http://127.0.0.1:${port}`;
+
+  try {
+    await fetch(`${base}/api/root`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', origin: base },
+      body: JSON.stringify({ path: workspaceDir, sessionId: 'session-1' }),
+    });
+
+    const log = await (await fetch(`${base}/api/git/log?limit=10`)).json();
+    assert.equal(log.available, true);
+    assert.equal(log.entries.length, 2);
+    assert.equal(log.entries[0].subject, 'fix: tweak b');
+    assert.equal(log.entries[0].author, 'Bob');
+    assert.equal(log.entries[1].subject, 'feat: add app');
+    assert.equal(log.hasMore, false);
+
+    const firstPage = await (await fetch(`${base}/api/git/log?limit=1`)).json();
+    assert.equal(firstPage.entries.length, 1);
+    assert.equal(firstPage.hasMore, true);
+    const secondPage = await (await fetch(`${base}/api/git/log?limit=1&skip=1`)).json();
+    assert.equal(secondPage.entries[0].subject, 'feat: add app');
+
+    const fileLog = await (await fetch(`${base}/api/git/log?path=app.js&limit=10`)).json();
+    assert.equal(fileLog.available, true);
+    assert.equal(fileLog.path, 'app.js');
+    assert.equal(fileLog.entries.length, 2);
+
+    const commit = await (await fetch(`${base}/api/git/commit?hash=${log.entries[0].shortHash}`)).json();
+    assert.equal(commit.available, true);
+    assert.equal(commit.subject, 'fix: tweak b');
+    assert.equal(commit.author, 'Bob');
+    assert.equal(commit.files.length, 1);
+    assert.equal(commit.files[0].path, 'app.js');
+    assert.equal(commit.files[0].status, 'modified');
+    assert.equal(commit.additions, 1);
+    assert.equal(commit.deletions, 1);
+    assert.equal(commit.diff.includes('+const b = 3;'), true);
+
+    const badHash = await fetch(`${base}/api/git/commit?hash=not-a-hash`);
+    assert.equal(badHash.status, 400);
+    assert.equal((await badHash.json()).error, 'invalid_hash');
+
+    const blame = await (await fetch(`${base}/api/git/blame?path=app.js&start=1&end=2`)).json();
+    assert.equal(blame.available, true);
+    assert.equal(blame.lines.length, 2);
+    assert.equal(blame.lines[1].text, 'const b = 3;');
+    assert.equal(blame.lines[1].author, 'Bob');
+
+    const escaped = await fetch(`${base}/api/git/log?path=${encodeURIComponent('../etc/passwd')}`);
+    assert.equal(escaped.status, 403);
+
+    const mcpLog = await mcpTool(base, 'idetree.git_log', { limit: 5 });
+    assert.equal(mcpLog.entries.length, 2);
+    const mcpFileLog = await mcpTool(base, 'idetree.git_log', { path: 'app.js', limit: 5 });
+    assert.equal(mcpFileLog.entries.length, 2);
+    const mcpBlame = await mcpTool(base, 'idetree.git_blame', { path: 'app.js', start: 1, end: 2 });
+    assert.equal(mcpBlame.lines.length, 2);
+    const mcpError = await mcpToolError(base, 'idetree.git_blame', { path: '../etc/passwd' });
+    assert.equal(mcpError.error.code, 'outside_root');
   } finally {
     await lifecycle.dispose();
     controller.abort();

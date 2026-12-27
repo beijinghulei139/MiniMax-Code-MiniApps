@@ -3169,3 +3169,279 @@ body {
     padding: 18px 18px 56px;
   }
 }
+
+/* ---------- 提交历史与 Blame ---------- */
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.history-row {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  width: 100%;
+  padding: 6px 12px 6px 10px;
+  border: 0;
+  background: transparent;
+  color: var(--mcode-text);
+  text-align: left;
+  cursor: pointer;
+  font: inherit;
+}
+
+.history-row:hover {
+  background: var(--mcode-surface-muted);
+}
+
+.history-row:focus-visible {
+  outline: 2px solid var(--mcode-accent);
+  outline-offset: -2px;
+}
+
+.history-row.is-active {
+  background: var(--mcode-surface-muted);
+  box-shadow: inset 2px 0 0 var(--mcode-accent);
+}
+
+.history-row-title {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+
+.history-hash {
+  flex: none;
+  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--mcode-accent);
+}
+
+.history-subject {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  line-height: 17px;
+}
+
+.history-row-meta {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  line-height: 15px;
+  color: var(--mcode-text-muted);
+}
+
+.history-more {
+  display: block;
+  width: calc(100% - 20px);
+  margin: 8px 10px;
+}
+
+.commit-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 20px;
+  border-bottom: 1px solid var(--mcode-border);
+  flex: none;
+}
+
+.commit-subject {
+  font-size: 14px;
+  line-height: 21px;
+  font-weight: 600;
+  word-break: break-word;
+}
+
+.commit-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  font-size: 12px;
+  line-height: 17px;
+  color: var(--mcode-text-muted);
+}
+
+.commit-body {
+  margin: 0;
+  padding: 8px 20px;
+  border-bottom: 1px solid var(--mcode-border);
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--mcode-text);
+  flex: none;
+}
+
+.commit-files {
+  flex: none;
+  max-height: 30vh;
+  overflow: auto;
+  margin: 0;
+  padding: 6px 12px;
+  list-style: none;
+  border-bottom: 1px solid var(--mcode-border);
+  background: var(--mcode-surface-muted);
+}
+
+.commit-file {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 6px;
+  border-radius: 5px;
+  font-size: 12px;
+  line-height: 17px;
+  color: var(--mcode-text);
+}
+
+.commit-file.is-clickable {
+  cursor: pointer;
+}
+
+.commit-file.is-clickable:hover {
+  background: var(--mcode-surface);
+}
+
+.commit-file-path {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+.commit-file-stat {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+  color: var(--mcode-text-muted);
+}
+
+.git-history-panel {
+  width: min(880px, 100%);
+}
+
+.git-history-body {
+  max-height: 64vh;
+  overflow: auto;
+}
+
+.git-history-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+
+.git-history-head h3 {
+  margin: 0;
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 600;
+  word-break: break-all;
+}
+
+.git-history-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.git-history-item + .git-history-item {
+  border-top: 1px solid var(--mcode-border);
+}
+
+.git-history-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  padding: 8px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--mcode-text);
+  text-align: left;
+  cursor: pointer;
+  font: inherit;
+}
+
+.git-history-row:hover:not(:disabled) {
+  background: var(--mcode-surface-muted);
+}
+
+.git-history-row:disabled {
+  cursor: default;
+}
+
+.git-history-subject {
+  font-size: 13px;
+  line-height: 19px;
+}
+
+.git-history-meta,
+.git-history-note,
+.git-history-empty {
+  font-size: 12px;
+  line-height: 17px;
+  color: var(--mcode-text-muted);
+}
+
+.git-history-empty {
+  margin: 8px 0;
+}
+
+.git-blame-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.git-blame-table td {
+  padding: 2px 8px;
+  border-bottom: 1px solid var(--mcode-border);
+  vertical-align: top;
+}
+
+.git-blame-table tr.is-clickable {
+  cursor: pointer;
+}
+
+.git-blame-table tr.is-clickable:hover {
+  background: var(--mcode-surface-muted);
+}
+
+.git-blame-meta {
+  width: 260px;
+  color: var(--mcode-text-muted);
+  white-space: nowrap;
+}
+
+.git-blame-line {
+  width: 56px;
+  text-align: right;
+  color: var(--mcode-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.git-blame-text {
+  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  white-space: pre-wrap;
+  word-break: break-word;
+}

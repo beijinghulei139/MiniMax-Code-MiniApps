@@ -59,6 +59,17 @@
                 Git 改动
                 <span class="sidebar-badge" id="git-badge" hidden></span>
               </button>
+              <!-- 修改备注：2026-12-27，Mavis，侧栏新增第三个标签「提交历史」（只读） -->
+              <button
+                type="button"
+                class="sidebar-tab"
+                id="tab-history"
+                role="tab"
+                aria-selected="false"
+                title="提交历史（只读）"
+              >
+                提交历史
+              </button>
             </div>
             <span class="sidebar-count" id="tree-count" aria-live="polite"></span>
           </div>
@@ -109,6 +120,15 @@
           </form>
         </aside>
       </div>
+    </div>
+    <!-- 修改备注：2026-12-27，Mavis，新增文件提交历史与行级 Blame 弹窗 -->
+    <div class="modal" id="git-history-modal" hidden>
+      <div class="modal-backdrop" id="git-history-backdrop"></div>
+      <section class="modal-card git-history-panel" role="dialog" aria-modal="true" aria-labelledby="git-history-title">
+        <h2 id="git-history-title" class="visually-hidden">Git 历史与 Blame</h2>
+        <div id="git-history-body" class="git-history-body"></div>
+        <p class="field-error" id="git-history-error" role="alert" hidden></p>
+      </section>
     </div>
     <!-- 修改备注：2026-12-19，Mavis，新增代码调用层次图弹窗（与设置/目录弹窗平级） -->
     <div class="modal" id="call-graph-modal" hidden>
@@ -213,6 +233,8 @@
     <script src="/assets/call-graph.js"></script>
     <!-- 修改备注：2026-12-24，Mavis，加载调用流方框点击预览工具（点击/拖动判定与预览提示纯函数） -->
     <script src="/assets/call-flow-preview.js"></script>
+    <!-- 修改备注：2026-12-27，Mavis，加载 Git 提交历史与 Blame 视图模块 -->
+    <script src="/assets/git-history.js"></script>
     <script src="/assets/app.js"></script>
   </body>
 </html>

@@ -148,6 +148,12 @@
     chkHidden: document.getElementById('chk-hidden'),
     tabFiles: document.getElementById('tab-files'),
     tabGit: document.getElementById('tab-git'),
+    /* 修改备注：2026-12-27，Mavis，新增侧栏「提交历史」标签与文件历史/Blame 弹窗元素引用 */
+    tabHistory: document.getElementById('tab-history'),
+    gitHistoryModal: document.getElementById('git-history-modal'),
+    gitHistoryBackdrop: document.getElementById('git-history-backdrop'),
+    gitHistoryBody: document.getElementById('git-history-body'),
+    gitHistoryError: document.getElementById('git-history-error'),
     gitBadge: document.getElementById('git-badge'),
     sidebarSearch: document.getElementById('sidebar-search'),
     searchInput: document.getElementById('search-input'),
@@ -251,6 +257,27 @@
       seq: 0,
       selected: null,
     },
+    /* 修改备注：2026-12-27，Mavis，新增提交历史列表、提交详情与文件历史/Blame 弹窗状态 */
+    history: {
+      status: 'idle',
+      available: null,
+      reason: null,
+      entries: [],
+      hasMore: false,
+      loadingMore: false,
+      error: null,
+      seq: 0,
+      selected: null,
+    },
+    commit: {
+      status: 'idle',
+      hash: null,
+      data: null,
+      error: null,
+      reason: null,
+      seq: 0,
+    },
+    gitHistory: { open: false, mode: 'log', path: null, seq: 0 },
     ai: {
       open: false,
       running: false,
@@ -1719,6 +1746,20 @@
       seq: state.git.seq + 1,
       selected: null,
     };
+    /* 修改备注：2026-12-27，Mavis，切换项目根目录时重置提交历史、提交详情并关闭历史弹窗 */
+    state.history = {
+      status: 'idle',
+      available: null,
+      reason: null,
+      entries: [],
+      hasMore: false,
+      loadingMore: false,
+      error: null,
+      seq: state.history.seq + 1,
+      selected: null,
+    };
+    state.commit = { status: 'idle', hash: null, data: null, error: null, reason: null, seq: state.commit.seq + 1 };
+    closeGitHistory();
     if (searchTimer) {
       clearTimeout(searchTimer);
       searchTimer = null;
@@ -1797,7 +1838,12 @@
         renderViewer();
       }
     } else {
-      if (state.viewMode === 'diff' && state.diff && state.diff.path) {
+      /* 修改备注：2026-12-27，Mavis，刷新时若正处于提交详情则重新加载该提交 */
+      if (state.viewMode === 'commit' && state.commit && state.commit.hash) {
+        const seq = state.commit.seq + 1;
+        state.commit = { ...state.commit, seq, status: state.commit.data ? 'ready' : 'loading', error: null };
+        void fetchCommit(seq);
+      } else if (state.viewMode === 'diff' && state.diff && state.diff.path) {
         void reloadGitDiff();
       } else if (state.viewMode === 'compare' && state.compare) {
         renderViewer();
@@ -1960,7 +2006,9 @@
    */
   function renderSidebarTabs() {
     const gitActive = !!state.root && state.sidebarTab === 'git';
-    const filesActive = !gitActive;
+    /* 修改备注：2026-12-27，Mavis，侧栏新增「提交历史」标签的激活态与禁用态 */
+    const historyActive = !!state.root && state.sidebarTab === 'history';
+    const filesActive = !gitActive && !historyActive;
     if (els.tabFiles) {
       els.tabFiles.classList.toggle('is-active', filesActive);
       els.tabFiles.setAttribute('aria-selected', String(filesActive));
@@ -1971,7 +2019,12 @@
       els.tabGit.setAttribute('aria-selected', String(gitActive));
       els.tabGit.disabled = !state.root;
     }
-    if (els.sidebarSearch) els.sidebarSearch.hidden = gitActive;
+    if (els.tabHistory) {
+      els.tabHistory.classList.toggle('is-active', historyActive);
+      els.tabHistory.setAttribute('aria-selected', String(historyActive));
+      els.tabHistory.disabled = !state.root;
+    }
+    if (els.sidebarSearch) els.sidebarSearch.hidden = gitActive || historyActive;
     if (els.gitBadge) {
       const git = state.git;
       if (state.root && git.available === true && git.files.length > 0) {
@@ -1985,16 +2038,19 @@
   }
 
   /**
-   * 切换侧栏标签（文件 / Git 改动）。
-   * @param {'files' | 'git'} tab 标签
+   * 切换侧栏标签（文件 / Git 改动 / 提交历史）。
+   * @param {'files' | 'git' | 'history'} tab 标签
    */
   function switchSidebarTab(tab) {
-    if (tab === 'git' && !state.root) return;
+    if ((tab === 'git' || tab === 'history') && !state.root) return;
     if (state.sidebarTab === tab) return;
     state.sidebarTab = tab;
     renderTree();
     if (tab === 'git' && state.git.status !== 'loading') {
       void loadGitStatus();
+    }
+    if (tab === 'history' && state.history.status !== 'loading') {
+      void loadHistory();
     }
   }
 
@@ -2140,6 +2196,513 @@
     els.treeCount.textContent = git.truncated ? `${git.files.length}+ 项` : `${git.files.length} 项`;
   }
 
+  // ---------- 提交历史与提交详情 ----------
+
+  /** 格式化提交时间（优先使用客户端 Git 历史模块中的本地时间格式化）。 */
+  function formatHistoryDate(iso) {
+    if (window.MinimaxGitHistory && typeof window.MinimaxGitHistory.formatCommitDate === 'function') {
+      return window.MinimaxGitHistory.formatCommitDate(iso);
+    }
+    return String(iso || '');
+  }
+
+  /**
+   * 读取当前项目的提交历史列表（只读，第一页）。
+   */
+  async function loadHistory() {
+    if (!state.root) return;
+    const seq = state.history.seq + 1;
+    state.history = { ...state.history, seq, status: 'loading', error: null };
+    renderSidebarTabs();
+    if (state.sidebarTab === 'history') renderTree();
+    try {
+      const data = await api('/api/git/log?limit=50');
+      if (seq !== state.history.seq) return;
+      const available = data.available !== false;
+      state.history = {
+        ...state.history,
+        status: 'ready',
+        available,
+        reason: available ? null : data.reason || 'not_a_repo',
+        entries: available && Array.isArray(data.entries) ? data.entries : [],
+        hasMore: available ? !!data.hasMore : false,
+        loadingMore: false,
+        error: null,
+      };
+    } catch (error) {
+      if (seq !== state.history.seq) return;
+      state.history = {
+        ...state.history,
+        status: 'error',
+        available: null,
+        entries: [],
+        hasMore: false,
+        loadingMore: false,
+        error: describeError(error),
+      };
+    }
+    renderSidebarTabs();
+    if (state.sidebarTab === 'history') renderTree();
+  }
+
+  /**
+   * 加载提交历史的下一页（按 skip 分页）。
+   */
+  async function loadMoreHistory() {
+    const history = state.history;
+    if (!state.root || history.loadingMore || !history.hasMore) return;
+    const seq = history.seq;
+    state.history = { ...history, loadingMore: true };
+    if (state.sidebarTab === 'history') renderTree();
+    try {
+      const data = await api(`/api/git/log?limit=50&skip=${encodeURIComponent(String(history.entries.length))}`);
+      if (state.history.seq !== seq) return;
+      if (data.available === false) {
+        state.history = { ...state.history, loadingMore: false, hasMore: false };
+      } else {
+        const incoming = Array.isArray(data.entries) ? data.entries : [];
+        const seen = new Set(state.history.entries.map((entry) => entry.hash));
+        const appended = incoming.filter((entry) => !seen.has(entry.hash));
+        state.history = {
+          ...state.history,
+          entries: state.history.entries.concat(appended),
+          hasMore: !!data.hasMore && appended.length > 0,
+          loadingMore: false,
+        };
+      }
+    } catch (error) {
+      if (state.history.seq !== seq) return;
+      state.history = { ...state.history, loadingMore: false, error: describeError(error) };
+    }
+    if (state.sidebarTab === 'history') renderTree();
+  }
+
+  /**
+   * 构建一条提交历史行。
+   * @param {object} entry 提交条目
+   * @returns {HTMLButtonElement} 行按钮
+   */
+  function buildHistoryRow(entry) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'history-row';
+    btn.dataset.hash = entry.hash || '';
+    if (state.viewMode === 'commit' && state.commit.hash === entry.hash) btn.classList.add('is-active');
+
+    const title = document.createElement('span');
+    title.className = 'history-row-title';
+    const hash = document.createElement('span');
+    hash.className = 'history-hash';
+    hash.textContent = entry.shortHash || '';
+    const subject = document.createElement('span');
+    subject.className = 'history-subject';
+    subject.textContent = entry.subject || '(无提交说明)';
+    subject.title = entry.subject || '';
+    title.append(hash, subject);
+    btn.appendChild(title);
+
+    const meta = document.createElement('span');
+    meta.className = 'history-row-meta';
+    meta.textContent = `${entry.author || ''} · ${formatHistoryDate(entry.date)}`;
+    btn.appendChild(meta);
+
+    btn.addEventListener('click', () => {
+      if (state.editor && state.editor.active && state.editor.dirty) {
+        warnEditorBlocking();
+        return;
+      }
+      void openCommit(entry.hash);
+    });
+    return btn;
+  }
+
+  /**
+   * 渲染侧栏提交历史列表（空状态、非仓库与错误降级）。
+   */
+  function renderHistoryList() {
+    els.tree.setAttribute('role', 'list');
+    els.tree.setAttribute('aria-label', '提交历史');
+    const history = state.history;
+    const fragment = document.createDocumentFragment();
+
+    if (history.status === 'idle' || history.status === 'loading') {
+      fragment.appendChild(buildAuxRow({ kind: 'loading', text: '正在读取提交历史…', depth: 0 }));
+      els.tree.replaceChildren(fragment);
+      els.treeCount.textContent = '';
+      return;
+    }
+
+    if (history.status === 'error') {
+      fragment.appendChild(
+        buildAuxRow({
+          kind: 'error',
+          message: history.error || '读取失败',
+          depth: 0,
+          onRetry: () => {
+            void loadHistory();
+          },
+        }),
+      );
+      els.tree.replaceChildren(fragment);
+      els.treeCount.textContent = '';
+      return;
+    }
+
+    if (history.available === false) {
+      const reason = GIT_REASON_TEXT[history.reason] || '当前目录无法读取提交历史。';
+      fragment.appendChild(buildAuxRow({ kind: 'note', text: reason, depth: 0 }));
+      els.tree.replaceChildren(fragment);
+      els.treeCount.textContent = '';
+      return;
+    }
+
+    if (history.entries.length === 0) {
+      fragment.appendChild(buildAuxRow({ kind: 'note', text: '没有提交记录。', depth: 0 }));
+      els.tree.replaceChildren(fragment);
+      els.treeCount.textContent = '';
+      return;
+    }
+
+    fragment.appendChild(
+      buildAuxRow({
+        kind: 'note',
+        text: `最近 ${history.entries.length} 条提交${history.hasMore ? ' · 可继续加载' : ''}`,
+        depth: 0,
+      }),
+    );
+    for (const entry of history.entries) fragment.appendChild(buildHistoryRow(entry));
+    if (history.hasMore) {
+      const more = document.createElement('button');
+      more.type = 'button';
+      more.className = 'btn btn-small history-more';
+      more.textContent = history.loadingMore ? '正在加载…' : '加载更多';
+      more.disabled = !!history.loadingMore;
+      more.addEventListener('click', () => {
+        void loadMoreHistory();
+      });
+      fragment.appendChild(more);
+    }
+    if (history.error) {
+      fragment.appendChild(buildAuxRow({ kind: 'note', text: `加载更多失败：${history.error}`, depth: 0 }));
+    }
+    els.tree.replaceChildren(fragment);
+    els.treeCount.textContent = `${history.entries.length}${history.hasMore ? '+' : ''} 项`;
+  }
+
+  /**
+   * 打开某条提交的详情视图（提交信息 + 改动文件 + 完整 diff）。
+   * @param {string} hash 提交 hash
+   */
+  async function openCommit(hash) {
+    if (!hash) return;
+    state.selection = null;
+    state.compare = null;
+    state.htmlPreviewPath = null;
+    state.mdPreviewPath = null;
+    state.erDiagram = null;
+    state.viewMode = 'commit';
+    state.commit = { status: 'loading', hash, data: null, error: null, reason: null, seq: state.commit.seq + 1 };
+    if (state.sidebarTab === 'history') state.history.selected = hash;
+    renderTree();
+    renderViewer();
+    updateAiContextLabel();
+    await fetchCommit(state.commit.seq);
+  }
+
+  /**
+   * 请求当前提交的详情数据。
+   * @param {number} seq 请求序号（用于丢弃过期响应）
+   */
+  async function fetchCommit(seq) {
+    const hash = state.commit.hash;
+    if (!hash) return;
+    try {
+      const data = await api(`/api/git/commit?hash=${encodeURIComponent(hash)}`);
+      if (state.commit.seq !== seq) return;
+      if (data.available === false) {
+        state.commit = { ...state.commit, status: 'error', data: null, error: null, reason: data.reason || 'not_a_repo' };
+      } else if (data.error) {
+        state.commit = {
+          ...state.commit,
+          status: 'error',
+          data: null,
+          error: data.error === 'commit_not_found' ? '未找到该提交（可能已被重写或清理）。' : '读取提交详情失败。',
+          reason: null,
+        };
+      } else {
+        state.commit = { ...state.commit, status: 'ready', data, error: null, reason: null };
+      }
+    } catch (error) {
+      if (state.commit.seq !== seq) return;
+      state.commit = { ...state.commit, status: 'error', data: null, error: describeError(error), reason: null };
+    }
+    if (state.viewMode === 'commit') renderViewer();
+    renderTree();
+    updateAiContextLabel();
+  }
+
+  /**
+   * 渲染提交详情视图。
+   * @param {HTMLElement} viewer 容器
+   * @param {object} commit 提交状态
+   */
+  function renderCommitView(viewer, commit) {
+    const article = document.createElement('article');
+    article.className = 'file-view commit-view';
+    const data = commit.data;
+
+    const head = document.createElement('div');
+    head.className = 'file-head';
+    const titleEl = document.createElement('div');
+    titleEl.className = 'file-path';
+    titleEl.textContent = `提交 ${(data && (data.shortHash || data.hash)) || commit.hash}`;
+    head.appendChild(titleEl);
+    const meta = document.createElement('div');
+    meta.className = 'file-meta';
+    if (commit.status === 'ready' && data) {
+      const add = document.createElement('span');
+      add.className = 'diff-stat-add';
+      add.textContent = `+${data.additions || 0}`;
+      meta.appendChild(add);
+      const del = document.createElement('span');
+      del.className = 'diff-stat-del';
+      del.textContent = `−${data.deletions || 0}`;
+      meta.appendChild(del);
+    }
+    const tag = document.createElement('span');
+    tag.className = 'tag';
+    tag.textContent = '提交详情';
+    meta.appendChild(tag);
+    head.appendChild(meta);
+    article.appendChild(head);
+
+    const tools = document.createElement('div');
+    tools.className = 'file-tools';
+    tools.setAttribute('role', 'toolbar');
+    tools.setAttribute('aria-label', '提交详情操作');
+    const backBtn = document.createElement('button');
+    backBtn.type = 'button';
+    backBtn.className = 'btn';
+    backBtn.textContent = '返回';
+    backBtn.title = '返回之前的文件视图';
+    backBtn.addEventListener('click', () => {
+      state.viewMode = 'file';
+      renderTree();
+      renderViewer();
+      updateAiContextLabel();
+    });
+    tools.appendChild(backBtn);
+    if (commit.status === 'ready' && data && data.hash) {
+      const copyBtn = document.createElement('button');
+      copyBtn.type = 'button';
+      copyBtn.className = 'btn';
+      copyBtn.textContent = '复制完整 Hash';
+      copyBtn.title = data.hash;
+      copyBtn.addEventListener('click', () => {
+        if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+          void navigator.clipboard.writeText(data.hash).catch(() => undefined);
+        }
+      });
+      tools.appendChild(copyBtn);
+    }
+    article.appendChild(tools);
+
+    if (commit.status === 'loading') {
+      const note = document.createElement('p');
+      note.className = 'notice';
+      note.setAttribute('role', 'status');
+      note.textContent = '正在读取提交详情…';
+      article.appendChild(note);
+      viewer.appendChild(article);
+      return;
+    }
+    if (commit.status === 'error' || !data) {
+      const note = document.createElement('p');
+      note.className = 'notice notice-error';
+      note.setAttribute('role', 'alert');
+      note.textContent = commit.reason ? GIT_REASON_TEXT[commit.reason] || '无法读取提交详情。' : commit.error || '无法读取提交详情。';
+      article.appendChild(note);
+      viewer.appendChild(article);
+      return;
+    }
+
+    const summary = document.createElement('div');
+    summary.className = 'commit-summary';
+    const subjectEl = document.createElement('div');
+    subjectEl.className = 'commit-subject';
+    subjectEl.textContent = data.subject || '(无提交说明)';
+    summary.appendChild(subjectEl);
+    const metaLine = document.createElement('div');
+    metaLine.className = 'commit-meta';
+    for (const part of [data.shortHash || data.hash, data.author || '', formatHistoryDate(data.date)]) {
+      if (!part) continue;
+      const span = document.createElement('span');
+      span.textContent = part;
+      metaLine.appendChild(span);
+    }
+    summary.appendChild(metaLine);
+    article.appendChild(summary);
+
+    if (data.body) {
+      const bodyEl = document.createElement('pre');
+      bodyEl.className = 'commit-body';
+      bodyEl.textContent = data.body;
+      article.appendChild(bodyEl);
+    }
+
+    if (Array.isArray(data.files) && data.files.length > 0) {
+      const filesList = document.createElement('ul');
+      filesList.className = 'commit-files';
+      filesList.setAttribute('aria-label', '改动文件');
+      for (const file of data.files) {
+        const li = document.createElement('li');
+        li.className = 'commit-file';
+        const badge = document.createElement('span');
+        badge.className = `git-badge is-${file.status || 'modified'}`;
+        const badges = window.MinimaxGitHistory ? window.MinimaxGitHistory.FILE_STATUS_BADGES : null;
+        badge.textContent = (badges && badges[file.status]) || 'M';
+        badge.setAttribute('aria-hidden', 'true');
+        const pathEl = document.createElement('span');
+        pathEl.className = 'commit-file-path';
+        pathEl.textContent = file.oldPath && file.oldPath !== file.path ? `${file.oldPath} → ${file.path}` : file.path;
+        pathEl.title = pathEl.textContent;
+        const statEl = document.createElement('span');
+        statEl.className = 'commit-file-stat';
+        statEl.textContent = file.binary ? '二进制' : `+${file.additions || 0} −${file.deletions || 0}`;
+        li.append(badge, pathEl, statEl);
+        if (file.path && file.status !== 'deleted') {
+          li.classList.add('is-clickable');
+          li.addEventListener('click', () => {
+            state.selectedFile = file.path;
+            persistState(false);
+            void loadFile(file.path);
+          });
+        }
+        filesList.appendChild(li);
+      }
+      article.appendChild(filesList);
+    }
+
+    if (data.truncated) {
+      const note = document.createElement('p');
+      note.className = 'notice';
+      note.textContent = '提交改动内容过长，仅显示前 2000 行或前 500 个文件。';
+      article.appendChild(note);
+    }
+    if (data.diff && data.diff.trim()) {
+      const wrap = document.createElement('div');
+      wrap.className = 'diff-wrap';
+      wrap.tabIndex = 0;
+      wrap.setAttribute('role', 'region');
+      wrap.setAttribute('aria-label', `提交 ${data.shortHash || data.hash} 的差异`);
+      renderDiffEntries(wrap, parseUnifiedDiff(data.diff));
+      article.appendChild(wrap);
+    } else {
+      const note = document.createElement('p');
+      note.className = 'notice';
+      note.textContent = '该提交没有可显示的文本差异（可能为空提交或仅改动了二进制文件）。';
+      article.appendChild(note);
+    }
+    viewer.appendChild(article);
+  }
+
+  // ---------- 文件提交历史 / Blame 弹窗 ----------
+
+  /** 关闭文件历史/Blame 弹窗。 */
+  function closeGitHistory() {
+    state.gitHistory.open = false;
+    if (els.gitHistoryModal) els.gitHistoryModal.hidden = true;
+    if (els.gitHistoryBody) els.gitHistoryBody.replaceChildren();
+    if (els.gitHistoryError) {
+      els.gitHistoryError.hidden = true;
+      els.gitHistoryError.textContent = '';
+    }
+  }
+
+  /**
+   * 打开当前文件的提交历史或行级 Blame 弹窗。
+   * @param {'log' | 'blame'} mode 视图模式
+   * @param {object} data 当前文件响应
+   */
+  async function openFileHistory(mode, data) {
+    if (!window.MinimaxGitHistory || !els.gitHistoryModal || !data || !data.path) return;
+    const seq = state.gitHistory.seq + 1;
+    state.gitHistory = { open: true, mode, path: data.path, seq };
+    els.gitHistoryModal.hidden = false;
+    els.gitHistoryError.hidden = true;
+    const loading = document.createElement('p');
+    loading.className = 'git-history-empty';
+    loading.textContent = mode === 'log' ? '正在读取提交历史…' : '正在读取 Blame…';
+    els.gitHistoryBody.replaceChildren(loading);
+    try {
+      const url = mode === 'log'
+        ? `/api/git/log?path=${encodeURIComponent(data.path)}&limit=50`
+        : `/api/git/blame?path=${encodeURIComponent(data.path)}&start=1&end=400`;
+      const body = await api(url);
+      if (seq !== state.gitHistory.seq || !state.gitHistory.open) return;
+      if (body.available === false) {
+        throw Object.assign(new Error(body.reason || 'git_unavailable'), { code: body.reason || 'git_unavailable' });
+      }
+      if (mode === 'log') {
+        const view = window.MinimaxGitHistory.buildHistoryView({
+          path: data.path,
+          entries: Array.isArray(body.entries) ? body.entries : [],
+          truncated: !!body.hasMore,
+          onClose: closeGitHistory,
+          onSelect: (entry) => {
+            closeGitHistory();
+            void openCommit(entry.hash);
+          },
+        });
+        els.gitHistoryBody.replaceChildren(view);
+      } else {
+        const view = window.MinimaxGitHistory.buildBlameView({
+          path: data.path,
+          lines: Array.isArray(body.lines) ? body.lines : [],
+          truncated: !!body.truncated,
+          onClose: closeGitHistory,
+          onJump: (line) => {
+            closeGitHistory();
+            void loadFile(data.path, line);
+          },
+        });
+        els.gitHistoryBody.replaceChildren(view);
+        if (body.error) {
+          els.gitHistoryError.hidden = false;
+          els.gitHistoryError.textContent = body.error === 'too_large' ? 'Blame 输出内容过大，无法显示。' : '读取 Blame 失败。';
+        }
+      }
+    } catch (error) {
+      if (seq !== state.gitHistory.seq) return;
+      els.gitHistoryBody.replaceChildren();
+      els.gitHistoryError.hidden = false;
+      const reasonText = error && error.code && GIT_REASON_TEXT[error.code];
+      els.gitHistoryError.textContent = reasonText || `无法读取 Git 信息：${describeError(error)}`;
+    }
+  }
+
+  /**
+   * 在文件工具条追加「历史」「Blame」按钮（仅非二进制文件）。
+   * @param {HTMLElement} tools 工具条容器
+   * @param {object} data 文件响应
+   */
+  function appendGitHistoryButtons(tools, data) {
+    if (!window.MinimaxGitHistory || !data || data.binary) return;
+    const logBtn = document.createElement('button');
+    logBtn.type = 'button';
+    logBtn.className = 'btn';
+    logBtn.textContent = '历史';
+    logBtn.title = '查看该文件的提交历史（只读）';
+    logBtn.addEventListener('click', () => void openFileHistory('log', data));
+    const blameBtn = document.createElement('button');
+    blameBtn.type = 'button';
+    blameBtn.className = 'btn';
+    blameBtn.textContent = 'Blame';
+    blameBtn.title = '查看该文件的行级 Blame（只读）';
+    blameBtn.addEventListener('click', () => void openFileHistory('blame', data));
+    tools.append(logBtn, blameBtn);
+  }
+
   /**
    * 渲染整个目录树（或搜索结果、Git 改动列表）。
    */
@@ -2154,6 +2717,11 @@
     }
     if (state.sidebarTab === 'git') {
       renderGitList();
+      return;
+    }
+    /* 修改备注：2026-12-27，Mavis，侧栏「提交历史」标签渲染提交列表 */
+    if (state.sidebarTab === 'history') {
+      renderHistoryList();
       return;
     }
     if (state.search.query) {
@@ -4006,6 +4574,8 @@
       appendErDiagramButton(tools, data);
       /* 修改备注：2026-12-19，Mavis，程序文件显示「一键加注释」按钮 */
       appendCodeCommentButton(tools, data);
+      /* 修改备注：2026-12-27，Mavis，非二进制文件显示「历史」「Blame」只读按钮 */
+      appendGitHistoryButtons(tools, data);
       const sep = document.createElement('span');
       sep.className = 'file-tools-sep';
       sep.setAttribute('aria-hidden', 'true');
@@ -4826,6 +5396,12 @@
 
     if (!state.root) {
       viewer.appendChild(buildRootSetup());
+      return;
+    }
+
+    /* 修改备注：2026-12-27，Mavis，主视图新增提交详情模式 */
+    if (state.viewMode === 'commit' && state.commit && state.commit.hash) {
+      renderCommitView(viewer, state.commit);
       return;
     }
 
@@ -5937,6 +6513,14 @@
    */
   function updateAiContextLabel() {
     if (!els.aiContext) return;
+    /* 修改备注：2026-12-27，Mavis，AI 面板上下文提示支持提交详情视图 */
+    if (state.viewMode === 'commit' && state.commit && state.commit.hash) {
+      const commit = state.commit;
+      const shortHash = (commit.data && commit.data.shortHash) || commit.hash;
+      els.aiContext.textContent = `提交 ${shortHash} · 提交详情`;
+      els.aiContext.title = commit.hash;
+      return;
+    }
     if (state.viewMode === 'diff' && state.diff && state.diff.path) {
       const diff = state.diff;
       let text = `${diff.path} · Git 改动`;
@@ -7391,6 +7975,12 @@
     }
     document.addEventListener('keydown', (event) => {
       if (event.key !== 'Escape') return;
+      /* 修改备注：2026-12-27，Mavis，Esc 优先关闭文件提交历史/Blame 弹窗 */
+      if (els.gitHistoryModal && !els.gitHistoryModal.hidden) {
+        event.preventDefault();
+        closeGitHistory();
+        return;
+      }
       /* 修改备注：2026-12-19，Mavis，Esc 优先关闭代码调用层次图弹窗 */
       if (els.callGraphModal && !els.callGraphModal.hidden) {
         event.preventDefault();
@@ -7446,6 +8036,13 @@
     }
     if (els.tabGit) {
       els.tabGit.addEventListener('click', () => switchSidebarTab('git'));
+    }
+    /* 修改备注：2026-12-27，Mavis，绑定侧栏「提交历史」标签与文件历史/Blame 弹窗遮罩点击 */
+    if (els.tabHistory) {
+      els.tabHistory.addEventListener('click', () => switchSidebarTab('history'));
+    }
+    if (els.gitHistoryBackdrop) {
+      els.gitHistoryBackdrop.addEventListener('click', closeGitHistory);
     }
 
     els.chkHidden.addEventListener('change', () => {

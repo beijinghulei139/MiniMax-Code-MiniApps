@@ -13,6 +13,8 @@ import { analyzeCallGraph } from './call-graph.mjs';
 import { listProjectFiles, SEARCH_IGNORED_DIRS } from './file-index.mjs';
 /* 修改备注：2026-12-20，Mavis，新增只读文档预览解析（DOCX 转 HTML） */
 import { parseDocx } from './document-preview.mjs';
+/* 修改备注：2026-12-27，Mavis，新增只读 Git 提交历史、提交详情与行级 Blame 模块 */
+import { createGitHistory } from './git-history.mjs';
 
 const execFileAsync = promisify(execFile);
 
@@ -204,6 +206,35 @@ const MCP_TOOLS = Object.freeze([
         path: { type: 'string', description: '相对项目根目录的文件路径' },
         staged: { type: 'boolean', description: '是否读取暂存区 diff' },
         untracked: { type: 'boolean', description: '是否读取未跟踪文件的合成 diff' },
+      },
+      required: ['path'],
+      additionalProperties: false,
+    },
+  },
+  {
+    /* 修改备注：2026-12-27，Mavis，新增只读提交历史工具：不带 path 时读取仓库/项目目录的提交列表 */
+    name: 'idetree.git_log',
+    description: '读取当前项目（或指定文件）的只读提交历史，最多 200 条，可用 skip 分页。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        path: { type: 'string', description: '可选：只查看某个文件的提交历史（相对项目根目录）' },
+        limit: { type: 'integer', minimum: 1, maximum: 200, description: '返回条数上限，默认 50' },
+        skip: { type: 'integer', minimum: 0, description: '跳过前面多少条，用于分页' },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    /* 修改备注：2026-12-27，Mavis，新增只读行级 Blame 工具 */
+    name: 'idetree.git_blame',
+    description: '读取当前项目内某个文件指定行范围的行级 Blame（只读，单次最多 400 行）。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        path: { type: 'string', description: '相对项目根目录的文件路径' },
+        start: { type: 'integer', minimum: 1, description: '起始行（1-based，含）' },
+        end: { type: 'integer', minimum: 1, description: '结束行（含）' },
       },
       required: ['path'],
       additionalProperties: false,
@@ -2589,6 +2620,8 @@ export async function start(context) {
     ['/assets/command-palette.js', { file: join(clientDir, 'command-palette.js'), type: 'text/javascript; charset=utf-8' }],
     /* 修改备注：2026-12-24，Mavis，新增调用流方框点击预览工具静态资源 /assets/call-flow-preview.js */
     ['/assets/call-flow-preview.js', { file: join(clientDir, 'call-flow-preview.js'), type: 'text/javascript; charset=utf-8' }],
+    /* 修改备注：2026-12-27，Mavis，新增 Git 历史与 Blame 视图模块静态资源 /assets/git-history.js */
+    ['/assets/git-history.js', { file: join(clientDir, 'git-history.js'), type: 'text/javascript; charset=utf-8' }],
     ['/assets/app.js', { file: join(clientDir, 'app.js'), type: 'text/javascript; charset=utf-8' }],
   ]);
   const assets = new Map();
@@ -2609,6 +2642,8 @@ export async function start(context) {
   };
   /** 调用图结果缓存：键为项目根目录 realpath，值为最近一次分析结果。 */
   const callGraphCache = new Map();
+  /** 只读 Git 历史查询：复用本文件既有的 runGit / checkGitRepo / normalizeRel / stripRepoPrefix。 */
+  const gitHistory = createGitHistory({ runGit, checkGitRepo, normalizeRel, stripRepoPrefix });
   try {
     const raw = JSON.parse(await readFile(stateFile, 'utf8'));
     if (raw && typeof raw === 'object') {
@@ -3357,6 +3392,53 @@ export async function start(context) {
       return;
     }
 
+    /* 修改备注：2026-12-27，Mavis，新增只读提交历史、提交详情与行级 Blame 接口 */
+    if (method === 'GET' && pathname === '/api/git/log') {
+      const root = await ensureRoot();
+      if (!root) {
+        sendJson(response, 409, { error: 'no_root' });
+        return;
+      }
+      const limitRaw = url.searchParams.get('limit');
+      const skipRaw = url.searchParams.get('skip');
+      const limit = limitRaw !== null && limitRaw !== '' && Number.isInteger(Number(limitRaw)) ? Number(limitRaw) : undefined;
+      const skip = skipRaw !== null && skipRaw !== '' && Number.isInteger(Number(skipRaw)) ? Number(skipRaw) : undefined;
+      const filePath = url.searchParams.get('path');
+      const result = await gitHistory.getLog(root, {
+        path: filePath ? filePath : undefined,
+        limit,
+        skip,
+      });
+      sendJson(response, result.status, result.body);
+      return;
+    }
+
+    if (method === 'GET' && pathname === '/api/git/commit') {
+      const root = await ensureRoot();
+      if (!root) {
+        sendJson(response, 409, { error: 'no_root' });
+        return;
+      }
+      const result = await gitHistory.getCommit(root, url.searchParams.get('hash') ?? '');
+      sendJson(response, result.status, result.body);
+      return;
+    }
+
+    if (method === 'GET' && pathname === '/api/git/blame') {
+      const root = await ensureRoot();
+      if (!root) {
+        sendJson(response, 409, { error: 'no_root' });
+        return;
+      }
+      const startRaw = url.searchParams.get('start');
+      const endRaw = url.searchParams.get('end');
+      const start = startRaw !== null && startRaw !== '' && Number.isInteger(Number(startRaw)) ? Number(startRaw) : undefined;
+      const end = endRaw !== null && endRaw !== '' && Number.isInteger(Number(endRaw)) ? Number(endRaw) : undefined;
+      const result = await gitHistory.getBlame(root, url.searchParams.get('path') ?? '', { start, end });
+      sendJson(response, result.status, result.body);
+      return;
+    }
+
     if (method === 'GET' && pathname === '/api/search') {
       const root = await ensureRoot();
       if (!root) {
@@ -3487,6 +3569,29 @@ export async function start(context) {
       });
       if (diff.status !== 200) mcpFail(diff.body.error || 'tool_error', 'cannot read git diff');
       return diff.body;
+    }
+
+    /* 修改备注：2026-12-27，Mavis，新增只读提交历史与行级 Blame 工具分支 */
+    if (name === 'idetree.git_log') {
+      const root = await mcpRequireRoot();
+      const path = typeof args.path === 'string' && args.path.trim() !== '' ? args.path : undefined;
+      const result = await gitHistory.getLog(root, {
+        path,
+        limit: Number.isInteger(args.limit) ? args.limit : undefined,
+        skip: Number.isInteger(args.skip) ? args.skip : undefined,
+      });
+      if (result.status !== 200) mcpFail(result.body.error || 'tool_error', 'cannot read git log');
+      return result.body;
+    }
+
+    if (name === 'idetree.git_blame') {
+      const root = await mcpRequireRoot();
+      const result = await gitHistory.getBlame(root, typeof args.path === 'string' ? args.path : '', {
+        start: Number.isInteger(args.start) ? args.start : undefined,
+        end: Number.isInteger(args.end) ? args.end : undefined,
+      });
+      if (result.status !== 200) mcpFail(result.body.error || 'tool_error', 'cannot read git blame');
+      return result.body;
     }
 
     if (name === 'idetree.read_lines') {

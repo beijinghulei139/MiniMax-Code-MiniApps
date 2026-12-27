@@ -23,6 +23,7 @@ description: 在 MiniMax Code 中使用 MiniMax-ide-tree 轻量代码工作台�
 
 2. **查看 Git 改动与 AI 审查**
    - 点击左侧「Git 改动」查看已修改、已暂存与未跟踪文件，点击文件查看 unified diff；非 Git 仓库会降级提示。
+   - 点击左侧「提交历史」查看项目提交列表（底部「加载更多」分页），点击某条提交在主视图查看提交详情与完整 diff；打开文本文件后，文件工具条的「历史」「Blame」可查看该文件的提交历史与行级作者信息（均只读），点击 Blame 行可跳转到文件对应行。
    - 在文件或 diff 工具条点击「解释」「审查」「生成测试」，或在「AI 面板」中提问；需要宿主插件已授权 `agent: run`。
    - 「一键加注释」只对程序或配置文件显示，由宿主 Agent 为文件添加简洁中文注释，不改动可执行代码，完成后自动展示行级对比。
    - 点击 AI 回复下的「交给 Agent 执行」由宿主 Agent 按建议修改文件，应用会展示修改前后对比。
@@ -85,7 +86,7 @@ description: 在 MiniMax Code 中使用 MiniMax-ide-tree 轻量代码工作台�
 - MCP server 名为 `idetree`，端点为 `/mcp/idetree`，全部工具只读；不提供写文件、跑脚本或切换目录的工具。
 - 路径参数一律是相对当前项目根目录的 `/` 分隔路径，禁止 `.` 与 `..`；越界返回 `outside_root`。
 - 每个工具的正常结果放在 MCP `content[0].text` 中，为单行 JSON；失败时返回 `isError: true`，并在 `content[0].text` 中给出 `{ "error": { "code": "...", "message": "..." } }`。
-- 稳定错误码：`no_root`、`invalid_path`、`outside_root`、`not_found`、`not_file`、`not_directory`、`unreadable`、`forbidden`、`git_unavailable`、`not_a_repo`、`empty_query`、`query_too_long`、`tool_error`。
+- 稳定错误码：`no_root`、`invalid_path`、`outside_root`、`not_found`、`not_file`、`not_directory`、`unreadable`、`forbidden`、`git_unavailable`、`not_a_repo`、`invalid_hash`、`empty_query`、`query_too_long`、`tool_error`。
 
 | 工具 | 入参 | 正常返回（JSON摘要） |
 | --- | --- | --- |
@@ -96,6 +97,8 @@ description: 在 MiniMax Code 中使用 MiniMax-ide-tree 轻量代码工作台�
 | `idetree.imports` | `{ path: string }` | `{ path, imports: [{ spec, line, target }] }`；`target` 为解析到的项目内相对路径或 `null` |
 | `idetree.git_status` | `{}` | `{ available, branch, files: [{ path, status, xy, staged, unstaged, untracked }], truncated, reason? }` |
 | `idetree.git_diff` | `{ path: string, staged?: boolean, untracked?: boolean }` | `{ available, path, staged, untracked, diff, additions, deletions, truncated, binary, tooLarge?, reason? }` |
+| `idetree.git_log` | `{ path?: string, limit?: number, skip?: number }` | `{ available, path, entries: [{ hash, shortHash, author, date, subject }], hasMore, limit, skip, reason? }`；省略 `path` 时读取项目/仓库级提交历史；带 `path` 时普通仓库使用 `--follow`，部分克隆仓库自动退回普通文件历史；`limit` 默认 50、最大 200 |
+| `idetree.git_blame` | `{ path: string, start?: number, end?: number }` | `{ available, path, start, end, lines: [{ line, hash, shortHash, author, date, text }], truncated, error?, reason? }`；单次最多 400 行 |
 
 **交给输入框的送审文本格式（M2 使用，现冻结）**：
 
