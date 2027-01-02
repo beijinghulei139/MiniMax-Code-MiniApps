@@ -8,31 +8,31 @@ Project home on GitHub: [https://github.com/beijinghulei139/MiniMax-Code-MiniApp
 
 ## Screenshots
 
-All screenshots and the GIF use synthetic data: servers are named as demo environments, hosts sit on RFC 5737 documentation ranges (`203.0.113.x`, `198.51.100.x`) or a loopback test fixture (`127.0.0.1`), and no real host, account or credential appears in any of them.
+All screenshots and the GIF use synthetic data: servers carry demo names (演示·香港, 演示·新加坡, 数据库主节点 and so on), hosts sit on RFC 5737 documentation ranges (`203.0.113.x`, `198.51.100.x`) or a loopback test fixture (`127.0.0.1`), and no real host, account or credential appears in any of them.
 
-![Welcome screen: saved server cards, QUICK CONNECT with masked endpoints, recent connections and the theme gallery](docs/screenshots/01-welcome.png)
+![Welcome screen: single-line title, backup/theme/help buttons in the top bar, version badge, category cards and theme gallery](docs/screenshots/01-welcome.png)
 
-*The welcome screen: saved servers and category cards on the left, QUICK CONNECT category or server cards laid out two, three or four per row depending on window width, and the 10-theme gallery at the bottom. Addresses are masked by default.*
+*The welcome screen (v1.1.29 UI): the current version appears next to the **Minimax SSH** brand, the top bar holds the backup, eye-care palette and help buttons, and the headline renders on one line. Saved servers and category cards sit on the left, QUICK CONNECT shows category cards, and the 10-theme gallery is at the bottom; addresses are masked by default.*
 
-![Clicking the eye icon on one QUICK CONNECT card reveals its IP and port while the other cards stay masked](docs/screenshots/02-masking.png)
+![The 霞光橙 palette with the 生产环境 category open; clicking the eye shows only the full address of 数据库主节点](docs/screenshots/02-masking.png)
 
-*The eye button on a QUICK CONNECT card reveals that one address; the other cards and the history list stay masked.*
+*With the 霞光橙 palette active and the 生产环境 category open, the eye on the 数据库主节点 card reveals only that address (`dba@203.0.113.10:22`); the other server card and the QUICK CONNECT cards stay masked.*
 
-![Connected terminal in the 极光绿 dark theme, with live CPU and memory usage in the sidebar](docs/screenshots/03-terminal-dark.png)
+![Connected terminal in the 极光绿 dark theme, with CPU, memory and disk status bars in the sidebar](docs/screenshots/03-terminal-dark.png)
 
-*Connected session in the 极光绿 dark palette: the open 演示环境 category card shows the active server with live CPU and memory usage; the terminal header address is masked by default too.*
+*Connected session in the 极光绿 dark palette: the sidebar server card shows status bars for CPU usage, memory usage with total and free memory, and disk usage with total and free space; the terminal header holds the upload, upload folder, clear local screen, maximize, new window and disconnect buttons, with the address masked by default.*
 
-![The eye button in the workspace terminal header reveals the address while the sidebar, category card and history stay masked](docs/screenshots/06-workspace-masking.png)
+![The eye button in the workspace terminal header reveals the address while the sidebar and recent connections stay masked](docs/screenshots/06-workspace-masking.png)
 
-*The eye button in the terminal header reveals that header's address only; the sidebar, QUICK CONNECT and history stay masked.*
+*The eye button in the terminal header reveals only that header's address (`tester@127.0.0.1:2222`); the sidebar server cards and recent connections stay masked.*
 
 ![The same connected terminal in the 云白 light theme](docs/screenshots/04-terminal-light.png)
 
-*The same session in the 云白 light palette — page and terminal colours switch together and the header stays masked.*
+*The same session in the 云白 light palette — page and terminal colours switch together and the header address stays masked.*
 
-![Theme menu open, listing all 10 eye-care palettes](docs/screenshots/05-themes.png)
+![Theme dropdown open, listing all 10 eye-care palettes](docs/screenshots/05-themes.png)
 
-*All 10 built-in eye-care palettes.*
+*The top-bar eye-care palette dropdown open, listing all 10 built-in palettes.*
 
 ![Animated demo: switching through all 10 colour palettes while the terminal stays connected](docs/screenshots/demo-themes.gif)
 
@@ -41,6 +41,14 @@ All screenshots and the GIF use synthetic data: servers are named as demo enviro
 ![Encrypted backup and restore dialog with master-password fields, a backup file picker and merge or replace import options](docs/screenshots/07-backup.png)
 
 *The encrypted backup dialog: export the server list with a master password, or import a backup file by merging with or replacing the local list.*
+
+![Help dialog rendering the Chinese README with its screenshots and the project GitHub address](docs/screenshots/08-help.png)
+
+*The dialog opened by the **帮助** (Help) button in the top-right corner: it renders the Chinese README from the plugin package, including its screenshots and the project GitHub address, and closes from the close button, a backdrop click or Esc.*
+
+![The maximized terminal window: sidebar and top bar hidden, button switched to restore](docs/screenshots/09-maximize.png)
+
+*After clicking the maximize button in the terminal header, the sidebar and top bar are hidden and the terminal window fills the whole interface; the button switches to inward-corners restore, and clicking it again restores the previous layout.*
 
 ## What it does
 
