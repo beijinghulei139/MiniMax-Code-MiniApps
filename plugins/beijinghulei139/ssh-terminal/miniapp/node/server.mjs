@@ -20201,7 +20201,7 @@ var require_lib2 = __commonJS({
 
 // src/server/index.mjs
 import { createServer } from "node:http";
-import { readFileSync as readFileSync2 } from "node:fs";
+import { readFileSync as readFileSync2, readdirSync as readdirSync2 } from "node:fs";
 import { join as join2 } from "node:path";
 
 // src/server/errors.mjs
@@ -22771,7 +22771,7 @@ var Store = class {
 };
 
 // src/server/index.mjs
-var APP_VERSION = "1.1.22";
+var APP_VERSION = "1.1.29";
 var BODY_LIMIT_BYTES = 256 * 1024;
 var HTML_CSP = [
   "default-src 'self'",
@@ -22792,6 +22792,26 @@ function loadClientAssets(pluginRoot) {
     css: read("app.css"),
     xtermCss: read("xterm.css")
   };
+}
+function loadHelpAssets(pluginRoot) {
+  let readme = null;
+  try {
+    readme = readFileSync2(join2(pluginRoot, "README.zh-CN.md"));
+  } catch {
+  }
+  const images = /* @__PURE__ */ new Map();
+  const shotDir = join2(pluginRoot, "docs", "screenshots");
+  try {
+    for (const name of readdirSync2(shotDir)) {
+      if (!/^[a-z0-9-]+\.(?:png|gif)$/.test(name)) continue;
+      try {
+        images.set(name, readFileSync2(join2(shotDir, name)));
+      } catch {
+      }
+    }
+  } catch {
+  }
+  return { readme, images };
 }
 function safeDecode(value) {
   try {
@@ -22896,6 +22916,7 @@ async function start(context) {
   }, error() {
   } };
   const assets = loadClientAssets(context.pluginRoot);
+  const help = loadHelpAssets(context.pluginRoot);
   const store = new Store(context.dataDir);
   const manager = new SessionManager({ store, logger });
   const handleRequest = async (req, res) => {
@@ -22922,6 +22943,19 @@ async function start(context) {
     if (pathname === "/assets/xterm.css") {
       if (method !== "GET" && method !== "HEAD") return methodNotAllowed(res, ["GET", "HEAD"]);
       return sendAsset(req, res, assets.xtermCss, "text/css; charset=utf-8");
+    }
+    if (pathname === "/assets/help/readme") {
+      if (method !== "GET" && method !== "HEAD") return methodNotAllowed(res, ["GET", "HEAD"]);
+      if (!help.readme) return sendJson(res, 404, { error: { code: "NOT_FOUND", message: "\u5E2E\u52A9\u6587\u6863\u4E0D\u53EF\u7528" } });
+      return sendAsset(req, res, help.readme, "text/markdown; charset=utf-8");
+    }
+    const helpShot = /^\/assets\/help\/screenshots\/([a-z0-9-]+\.(?:png|gif))$/.exec(pathname);
+    if (helpShot) {
+      if (method !== "GET" && method !== "HEAD") return methodNotAllowed(res, ["GET", "HEAD"]);
+      const name = helpShot[1];
+      const image = help.images.get(name);
+      if (!image) return sendJson(res, 404, { error: { code: "NOT_FOUND", message: "\u56FE\u7247\u4E0D\u5B58\u5728" } });
+      return sendAsset(req, res, image, name.endsWith(".gif") ? "image/gif" : "image/png");
     }
     if (pathname === "/api/meta") {
       if (method !== "GET") return methodNotAllowed(res, ["GET"]);

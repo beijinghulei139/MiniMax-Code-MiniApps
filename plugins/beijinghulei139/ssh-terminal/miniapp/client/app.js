@@ -1186,3 +1186,242 @@ function Pc(){if(!c.historyList)return;let e=d.history;c.historyList.replaceChil
     if (!document.hidden) load();
   });
 })();
+
+/* Terminal window maximize: fill the whole app viewport, click again to restore. */
+(() => {
+  const btn = document.getElementById("maximizeTermBtn");
+  if (!btn) return;
+  const bridge = window.__sshTerminalApp;
+  const workspace = document.getElementById("workspaceView");
+  const embedded = new URLSearchParams(location.search).get("embed") === "1";
+  const MAX_TOOLTIP = "最大化：让远程终端窗口铺满整个界面";
+  const RESTORE_TOOLTIP = "恢复原始大小：退出终端全屏";
+
+  function paint(maximized) {
+    document.body.classList.toggle("term-maximized", maximized);
+    btn.setAttribute("aria-pressed", String(maximized));
+    btn.setAttribute("aria-label", maximized ? "恢复原始大小" : "最大化终端窗口");
+    btn.dataset.tooltip = maximized ? RESTORE_TOOLTIP : MAX_TOOLTIP;
+  }
+
+  function refit() {
+    requestAnimationFrame(() => {
+      try {
+        if (bridge && typeof bridge.fit === "function") bridge.fit();
+      } catch {
+      }
+    });
+  }
+
+  function apply(maximized) {
+    paint(maximized);
+    refit();
+  }
+
+  const tabsApi = window.__sshTerminalTabs;
+  if (tabsApi) {
+    tabsApi.toggleMaximize = () => {
+      const next = !document.body.classList.contains("term-maximized");
+      apply(next);
+      return next;
+    };
+    tabsApi.isMaximized = () => document.body.classList.contains("term-maximized");
+  }
+
+  function parentTabs() {
+    if (!embedded) return null;
+    try {
+      const parent = window.parent;
+      if (parent && parent !== window && parent.__sshTerminalTabs) return parent.__sshTerminalTabs;
+    } catch {
+    }
+    return null;
+  }
+
+  btn.addEventListener("click", () => {
+    const parentApi = parentTabs();
+    if (parentApi && typeof parentApi.toggleMaximize === "function") {
+      paint(parentApi.toggleMaximize());
+      refit();
+      return;
+    }
+    apply(!document.body.classList.contains("term-maximized"));
+  });
+
+  if (embedded) {
+    setInterval(() => {
+      const parentApi = parentTabs();
+      if (!parentApi || typeof parentApi.isMaximized !== "function") return;
+      const maximized = parentApi.isMaximized();
+      if (document.body.classList.contains("term-maximized") !== maximized) paint(maximized);
+    }, 250);
+  }
+
+  if (workspace) {
+    new MutationObserver(() => {
+      if (workspace.hidden && document.body.classList.contains("term-maximized")) apply(false);
+    }).observe(workspace, { attributes: true, attributeFilter: ["hidden"] });
+  }
+})();
+
+/* Help dialog: renders the bundled Chinese README (with screenshots) inside a modal. */
+(() => {
+  const btn = document.getElementById("helpBtn");
+  const dialog = document.getElementById("helpDialog");
+  const closeBtn = document.getElementById("helpDialogClose");
+  const content = document.getElementById("helpContent");
+  if (!btn || !dialog || !closeBtn || !content) return;
+  let loaded = false;
+  let loading = false;
+
+  function escapeHtml(text) {
+    return String(text)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+
+  function renderInline(text) {
+    let s = escapeHtml(text);
+    const codes = [];
+    s = s.replace(/`([^`]+)`/g, (match, code) => {
+      codes.push(code);
+      return `\u0000${codes.length - 1}\u0000`;
+    });
+    s = s.replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, (match, alt, src) => {
+      const name = src.split("/").pop();
+      return `<img src="/assets/help/screenshots/${encodeURIComponent(name)}" alt="${alt}" loading="lazy" />`;
+    });
+    s = s.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (match, label, href) => {
+      if (href.charAt(0) === "#") return `<a href="${href}">${label}</a>`;
+      return `<a href="${href}" target="_blank" rel="noopener noreferrer">${label}</a>`;
+    });
+    s = s.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+    s = s.replace(/(^|[^*])\*([^*\n]+)\*/g, "$1<em>$2</em>");
+    s = s.replace(/\u0000(\d+)\u0000/g, (match, idx) => `<code>${codes[Number(idx)]}</code>`);
+    return s;
+  }
+
+  function splitRow(line) {
+    return line.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map((cell) => cell.trim());
+  }
+
+  function renderMarkdown(md) {
+    const lines = String(md).replace(/\r\n?/g, "\n").split("\n");
+    const out = [];
+    let para = [];
+    let list = null;
+    const flushPara = () => {
+      if (para.length) {
+        out.push(`<p>${renderInline(para.join(" "))}</p>`);
+        para = [];
+      }
+    };
+    const flushList = () => {
+      if (list) {
+        const items = list.items.map((item) => `<li>${renderInline(item)}</li>`).join("");
+        out.push(`<${list.type}>${items}</${list.type}>`);
+        list = null;
+      }
+    };
+    const flushAll = () => {
+      flushPara();
+      flushList();
+    };
+
+    let i = 0;
+    while (i < lines.length) {
+      const line = lines[i];
+      const trimmed = line.trim();
+      if (/^\[English\]\(README\.md\)\s*\|\s*简体中文$/.test(trimmed)) {
+        i += 1;
+        continue;
+      }
+      if (!trimmed) {
+        flushAll();
+        i += 1;
+        continue;
+      }
+      const heading = /^(#{1,4})\s+(.*)$/.exec(trimmed);
+      if (heading) {
+        flushAll();
+        const level = heading[1].length;
+        const text = heading[2].trim();
+        const id = level >= 2 ? ` id="${escapeHtml(text.replace(/[*`]/g, ""))}"` : "";
+        out.push(`<h${level}${id}>${renderInline(text)}</h${level}>`);
+        i += 1;
+        continue;
+      }
+      if (/^\|/.test(trimmed) && i + 1 < lines.length && /^\|[\s|:-]+\|?$/.test(lines[i + 1].trim())) {
+        flushAll();
+        const header = splitRow(trimmed);
+        i += 2;
+        const rows = [];
+        while (i < lines.length && /^\|/.test(lines[i].trim())) {
+          rows.push(splitRow(lines[i].trim()));
+          i += 1;
+        }
+        const headHtml = header.map((cell) => `<th>${renderInline(cell)}</th>`).join("");
+        const bodyHtml = rows.map((row) => `<tr>${row.map((cell) => `<td>${renderInline(cell)}</td>`).join("")}</tr>`).join("");
+        out.push(`<table><thead><tr>${headHtml}</tr></thead><tbody>${bodyHtml}</tbody></table>`);
+        continue;
+      }
+      const bullet = /^[-*]\s+(.*)$/.exec(trimmed);
+      const numbered = /^\d+\.\s+(.*)$/.exec(trimmed);
+      if (bullet || numbered) {
+        flushPara();
+        const type = bullet ? "ul" : "ol";
+        if (!list || list.type !== type) {
+          flushList();
+          list = { type, items: [] };
+        }
+        list.items.push((bullet || numbered)[1]);
+        i += 1;
+        continue;
+      }
+      if (list) flushList();
+      para.push(trimmed);
+      i += 1;
+    }
+    flushAll();
+    return out.join("\n");
+  }
+
+  function loadHelp() {
+    if (loaded || loading) return;
+    loading = true;
+    fetch("/assets/help/readme", { headers: { Accept: "text/markdown, text/plain" }, cache: "no-store" })
+      .then((res) => {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return res.text();
+      })
+      .then((text) => {
+        content.innerHTML = renderMarkdown(text);
+        loaded = true;
+      })
+      .catch(() => {
+        content.textContent = "帮助文档加载失败，请稍后重试。";
+      })
+      .finally(() => {
+        loading = false;
+      });
+  }
+
+  btn.addEventListener("click", () => {
+    if (typeof dialog.showModal === "function") {
+      if (!dialog.open) dialog.showModal();
+    } else {
+      dialog.setAttribute("open", "");
+    }
+    loadHelp();
+  });
+  closeBtn.addEventListener("click", () => {
+    if (typeof dialog.close === "function") dialog.close();
+    else dialog.removeAttribute("open");
+  });
+  dialog.addEventListener("click", (event) => {
+    if (event.target === dialog && typeof dialog.close === "function") dialog.close();
+  });
+})();

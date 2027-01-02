@@ -3230,3 +3230,194 @@ body.embed-window .term-frame {
   border-radius: 0;
   box-shadow: none;
 }
+
+/* ---------- Terminal tooltips and maximized window ---------- */
+
+[data-tooltip] {
+  position: relative;
+}
+
+[data-tooltip]::after {
+  content: attr(data-tooltip);
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 80;
+  width: max-content;
+  max-width: 240px;
+  padding: 6px 9px;
+  border: 1px solid var(--mcode-border-strong);
+  border-radius: 8px;
+  background: var(--mcode-surface);
+  color: var(--mcode-text);
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1.5;
+  text-align: left;
+  white-space: normal;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.18);
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity 0.12s ease;
+}
+
+[data-tooltip]:hover::after,
+[data-tooltip]:focus-visible::after {
+  opacity: 1;
+  visibility: visible;
+}
+
+.term-max-btn .icon-restore {
+  display: none;
+}
+
+body.term-maximized .term-max-btn .icon-maximize {
+  display: none;
+}
+
+body.term-maximized .term-max-btn .icon-restore {
+  display: block;
+}
+
+body.term-maximized .sidebar,
+body.term-maximized .scrim,
+body.term-maximized .topbar,
+body.term-maximized .welcome,
+body.term-maximized .workspace-hint {
+  display: none !important;
+}
+
+body.term-maximized .app-shell {
+  display: block;
+}
+
+body.term-maximized .main,
+body.term-maximized .workspace {
+  height: 100vh;
+  height: 100dvh;
+}
+
+body.term-maximized .workspace {
+  padding: 0;
+  gap: 0;
+}
+
+body.term-maximized .term-frame {
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+/* ---------- Help dialog ---------- */
+
+.help-btn svg {
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+
+.help-dialog {
+  max-width: min(880px, calc(100vw - 28px));
+}
+
+.help-dialog .modal-card.help-card {
+  padding: 18px 20px 16px;
+  overflow: hidden;
+}
+
+.help-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding-right: 6px;
+  color: var(--mcode-text);
+  font-size: 13px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+
+.help-body > :first-child {
+  margin-top: 0;
+}
+
+.help-body h1 {
+  margin: 0 0 10px;
+  font-size: 22px;
+  line-height: 1.3;
+}
+
+.help-body h2 {
+  margin: 22px 0 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--mcode-border);
+  font-size: 17px;
+  line-height: 1.35;
+}
+
+.help-body h3 {
+  margin: 16px 0 6px;
+  font-size: 14px;
+  line-height: 1.4;
+}
+
+.help-body p {
+  margin: 8px 0;
+}
+
+.help-body ul,
+.help-body ol {
+  margin: 8px 0;
+  padding-left: 20px;
+}
+
+.help-body li {
+  margin: 5px 0;
+}
+
+.help-body img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 10px 0 4px;
+  border: 1px solid var(--mcode-border);
+  border-radius: 10px;
+}
+
+.help-body a {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.help-body code {
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: var(--mcode-surface-muted);
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 12px;
+}
+
+.help-body table {
+  width: 100%;
+  margin: 10px 0;
+  border-collapse: collapse;
+  font-size: 12.5px;
+}
+
+.help-body th,
+.help-body td {
+  padding: 7px 8px;
+  border: 1px solid var(--mcode-border);
+  text-align: left;
+  vertical-align: top;
+}
+
+.help-body th {
+  background: var(--mcode-surface-muted);
+  font-weight: 650;
+}
+
+.help-body em {
+  color: var(--mcode-text-muted);
+}

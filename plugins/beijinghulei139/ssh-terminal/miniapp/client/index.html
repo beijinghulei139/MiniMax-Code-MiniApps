@@ -119,13 +119,17 @@
                 <div id="themeMenuList" class="theme-menu-list" role="none"></div>
               </div>
             </div>
+            <button type="button" id="helpBtn" class="theme-btn help-btn" aria-haspopup="dialog" title="查看使用帮助（中文 README）">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M9.6 9.3a2.4 2.4 0 1 1 3.3 2.3c-.7.3-1 .8-1 1.5" /><path d="M12 16.7h.01" /></svg>
+              <span>帮助</span>
+            </button>
           </div>
         </header>
 
         <section class="welcome" id="welcomeView" aria-labelledby="welcomeTitle">
           <div class="welcome-intro">
             <p class="eyebrow">本机保存 · 即开即连</p>
-            <h2 id="welcomeTitle">连接一台服务器，<br />从这里开始工作。</h2>
+            <h2 id="welcomeTitle">连接一台服务器，从这里开始工作。</h2>
             <p class="welcome-lede">把常用主机收进列表，下次打开直接连接；账号与密码留在本机，不必反复输入。</p>
             <div class="welcome-actions">
               <button type="button" id="welcomeAddBtn" class="btn btn-primary">
@@ -222,8 +226,12 @@
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 7.5A1.5 1.5 0 0 1 5 6h4l2 2h8a1.5 1.5 0 0 1 1.5 1.5v7A1.5 1.5 0 0 1 19 18H5a1.5 1.5 0 0 1-1.5-1.5v-9Z" /><path d="M12 15v-4M10 13l2-2 2 2" /></svg>
                   <span>上传文件夹</span>
                 </button>
-                <button type="button" id="clearTermBtn" class="icon-btn" aria-label="清空本地屏幕" title="清空本地屏幕">
+                <button type="button" id="clearTermBtn" class="icon-btn" aria-label="清空本地屏幕" data-tooltip="清空本地屏幕：只清除本地显示内容和回滚记录，不向远端发送 clear，也不影响远端进程与命令历史">
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="2" /><path d="M8 21h8M12 17v4" /></svg>
+                </button>
+                <button type="button" id="maximizeTermBtn" class="icon-btn term-max-btn" aria-label="最大化终端窗口" aria-pressed="false" data-tooltip="最大化：让远程终端窗口铺满整个界面">
+                  <svg class="icon-maximize" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 4H4v5" /><path d="M15 4h5v5" /><path d="M15 20h5v-5" /><path d="M9 20H4v-5" /></svg>
+                  <svg class="icon-restore" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9h5V4" /><path d="M20 9h-5V4" /><path d="M20 15h-5v5" /><path d="M4 15h5v5" /></svg>
                 </button>
                 <button type="button" id="reconnectBtn" class="btn btn-small" hidden>重连</button>
                 <button type="button" id="newWindowBtn" class="upload-btn new-window-btn" aria-label="打开同一服务器的新窗口" title="打开同一服务器的新窗口，与当前窗口以标签页形式切换">
@@ -504,6 +512,21 @@
           <button type="submit" id="renameCategorySubmit" class="btn btn-primary">保存名称</button>
         </footer>
       </form>
+    </dialog>
+
+    <dialog id="helpDialog" class="modal help-dialog" aria-labelledby="helpDialogTitle">
+      <div class="modal-card help-card">
+        <header class="modal-head">
+          <div>
+            <p class="eyebrow">README</p>
+            <h2 id="helpDialogTitle">使用帮助</h2>
+          </div>
+          <button type="button" id="helpDialogClose" class="icon-btn" aria-label="关闭帮助">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg>
+          </button>
+        </header>
+        <div id="helpContent" class="help-body" tabindex="0">正在加载帮助内容…</div>
+      </div>
     </dialog>
   </body>
 </html>
